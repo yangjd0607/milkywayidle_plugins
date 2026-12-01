@@ -2,7 +2,7 @@
 // @name         MWI 市场最优档与限价提示
 // @name:en      MWI Market Tier & Price Limit Highlighter
 // @namespace    local.codex.mwi.market-tier-highlighter
-// @version      20261201.0.10.5
+// @version      20261201.0.10.6
 // @description  直接显示低于卖一一档的建议卖价及与买一的关系；新出售挂牌自动预填，保留市场档位和限价提示。
 // @match        https://www.milkywayidle.com/*
 // @match        https://test.milkywayidle.com/*
@@ -93,7 +93,7 @@
         for (let depth = 0; fiber && depth < 60; depth++, fiber = fiber.return) {
             const instance = fiber.stateNode;
             const state = instance?.state;
-            if (typeof instance?.renderMarketListings === 'function' && state?.itemHrid) {
+            if (state?.itemHrid && state.marketItemOrderBooks) {
                 const book = state.marketItemOrderBooks;
                 if (!book || book.itemHrid !== state.itemHrid) return null;
                 const level = parseLevel(state.enhancementLevel);
@@ -141,7 +141,10 @@
                 if (value !== null) return { value, exact: true, text: priceText(value) };
             }
         }
-        const candidates = [cell.querySelector(selector('price')), cell];
+        const container = cell.querySelector(selector('price')) || cell;
+        // Some UI plugins append status/labels beside the number. The native
+        // colored price span remains readable even when whole-cell text is not.
+        const candidates = [container, ...container.querySelectorAll('span[style*="color"]'), cell];
         for (const element of candidates) {
             const quote = quoteFromText(pageText(element));
             if (quote) return quote;
@@ -355,8 +358,10 @@
     function selectedLevel(panel, source) {
         if (source) return source.level;
         const item = panel.querySelector(selector('currentItem'));
-        const nativeItem = item?.querySelector('[class*="Item_item__"]');
-        if (!nativeItem) return null;
+        if (!item) return null;
+        // Materials may render only the icon/container, without an Item_item
+        // wrapper. Absence of a native +level badge means ordinary price tiers.
+        const nativeItem = item.querySelector('[class*="Item_item__"]') || item;
         const badge = nativeItem.querySelector('[class*="Item_enhancementLevel__"]');
         // Other plugins can add +1/+4 shortcut buttons beside the item. Their
         // text is unrelated to enhancement and must never select the 5x gap.
@@ -380,6 +385,10 @@
             if (quotes.length && quotes.every(quote => quote?.exact)) {
                 return quotes.reduce((a, b) => (side === 'asks' ? b.value < a.value : b.value > a.value) ? b : a);
             }
+            // Reading the native first quote does not require a 1:1 DOM row
+            // count (other plugins can add rows or separators).
+            const raw = source?.book.orderBooks?.[source.level]?.[side]?.[0]?.price;
+            if (validPrice(raw)) return { value: raw, exact: true, text: priceText(raw) };
             return quotes[0] || null;
         }
         const level = selectedLevel(panel, source);
@@ -393,23 +402,27 @@
         let price = null;
         let previous = null;
         let reason = '';
-        if (!ask?.exact) reason = tr('卖一缺失或仅有缩写，暂不自动填价', 'Exact lowest ask unavailable; no automatic prefill');
-        else if (!bounds) reason = tr('未读取到成交区间，暂不自动填价', 'Tradable range unavailable; no automatic prefill');
+        if (!ask) reason = tr('未读取到卖一数值', 'Lowest ask number could not be read');
+        else if (!ask.exact) reason = tr('卖一为显示缩写，尚未读取精确数值', 'Lowest ask is abbreviated; exact value unavailable');
         else if (level === null && ask.value >= 100) reason = tr('未识别强化等级，暂不推测档距', 'Enhancement level unavailable; tick size is unknown');
         else {
             // Use the lower side of a tier boundary: 400 -> 399, 800 -> 798,
             // 1200 -> 1196, 1500 -> 1495, 1800 -> 1794, 2400 -> 2392.
             previous = binPrice(ask.value - 1, level || 0);
-            const min = binPrice(bounds.min, level || 0, true);
-            const max = binPrice(bounds.max, level || 0);
-            if (min <= max) price = Math.min(max, Math.max(min, previous));
-            else reason = tr('区间内没有可确认的价格档位', 'No confirmed price tier within this range');
+            price = previous;
+            if (bounds) {
+                const min = binPrice(bounds.min, level || 0, true);
+                const max = binPrice(bounds.max, level || 0);
+                if (min <= max) price = Math.min(max, Math.max(min, previous));
+                else { price = null; reason = tr('区间内没有可确认的价格档位', 'No confirmed price tier within this range'); }
+            } else reason = tr('未读取到成交区间：已算出低一档参考价，暂不自动填价', 'Tradable range unavailable: previous tier shown as reference; automatic prefill paused');
         }
         return { panel, key, itemHrid: source?.book.itemHrid, level, ask, bid, bounds, price, previous, reason };
     }
 
     function priceRelation(price, bid, bounds) {
-        if (!validPrice(price)) return { tone: 'limit', text: tr('价格尚未确认', 'Price not confirmed') };
+        if (!validPrice(price)) return { tone: 'limit', text: tr('未读取到当前填写价格', 'Current price not readable') };
+        if (!bounds) return { tone: 'limit', text: tr('成交区间未读取，暂不判断成交方式', 'Tradable range unavailable; execution status not assessed') };
         if (bounds && (price < bounds.min || price > bounds.max)) return { tone: 'other', text:
             tr('区间外可挂单，但会受边界限制或等待区间移动', 'Outside-range listing; band limits or delayed execution apply') };
         if (bid?.exact && price <= bid.value && (!bounds || bid.value >= bounds.min && bid.value <= bounds.max)) {
@@ -433,8 +446,16 @@
     function modalPrice(modal) {
         const controls = modal.querySelector(selector('priceInputs'));
         const input = controls?.querySelector('input');
-        if (input) return quoteFromText(input.value);
-        return domPrice(controls?.querySelector(selector('priceDisplay')));
+        const typed = input && quoteFromText(input.value);
+        if (typed) return typed;
+        const displayed = domPrice(controls?.querySelector(selector('priceDisplay')) || controls?.querySelector(selector('input')));
+        if (displayed) return displayed;
+        const source = marketState(modal);
+        if (source?.state.isSell === true) {
+            const value = source.state.isPriceEditing ? source.state.priceInputDraft : source.state.priceInput;
+            return typeof value === 'number' ? (validPrice(value) ? { value, exact: true, text: priceText(value) } : null) : quoteFromText(value);
+        }
+        return null;
     }
 
     function modalContext(context, modal) {
@@ -465,12 +486,14 @@
             placement.before(element);
         }
         const price = quote?.exact ? quote.value : null;
-        const relation = priceRelation(price, context.bid, context.bounds);
-        const label = quote ? (quote.exact ? priceText(quote.value) : quote.text) : tr('待确认', 'Unavailable');
+        const relation = !modal && !quote ? { tone: 'limit', text: context.reason || tr('未读取到卖一数值', 'Lowest ask number not readable') } :
+            priceRelation(price, context.bid, context.bounds);
+        const label = quote ? (quote.exact ? priceText(quote.value) : quote.text) : '—';
         const ask = context.ask ? (context.ask.exact ? priceText(context.ask.value) : context.ask.text) : '—';
         const bid = context.bid ? (context.bid.exact ? priceText(context.bid.value) : context.bid.text) : '—';
-        const heading = modal ? `${tr('当前卖价', 'Current sell price')} ${label} · ${relation.text}` :
-            `${tr('卖一', 'Lowest ask')} ${ask} → ${tr('建议卖价', 'Suggested sell price')} ${label} · ${relation.text}`;
+        const heading = modal ? `${tr('当前卖价', 'Current sell price')} ${label} · ${relation.text}` : quote ?
+            `${tr('卖一', 'Lowest ask')} ${ask} → ${tr('建议卖价', 'Suggested sell price')} ${label} · ${relation.text}` :
+            `${tr('卖一', 'Lowest ask')} ${ask} · ${relation.text}`;
         const notice = saleNotices.get(context.panel);
         const detail = [
             `${tr('右一 / 买一', 'Highest bid')} ${bid}`,
@@ -482,7 +505,8 @@
             !modal && context.previous !== null && context.price !== context.previous ? tr('建议价已停在成交区间边界', 'Suggestion stops at the tradable boundary') : '',
             !modal ? context.reason : '',
             notice?.key === context.key ? notice.text : '',
-            modal ? tr('可手动改价，确认出售仍由你操作', 'Edit freely; submit the listing yourself') : tr('点击“新出售挂牌”后仅预填一次', 'Prefills once when you open New Sell Listing')
+            modal ? tr('可手动改价，确认出售仍由你操作', 'Edit freely; submit the listing yourself') :
+                context.price !== null && context.bounds ? tr('点击“新出售挂牌”后仅预填一次', 'Prefills once when you open New Sell Listing') : ''
         ].filter(Boolean).join(' · ');
         if (element.dataset.tone !== relation.tone) element.dataset.tone = relation.tone;
         if (element.querySelector('strong').textContent !== heading) element.querySelector('strong').textContent = heading;
@@ -655,7 +679,7 @@
         const source = marketState(tables[0].table);
         const context = saleContext(panel, tables, source, boundsFor(panel, source));
         saleNotices.delete(panel);
-        if (context.key && context.price !== null) {
+        if (context.key && context.price !== null && context.bounds) {
             pendingSale = { context, stage: 'open', expires: Date.now() + 2500 };
         }
         schedule();
