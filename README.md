@@ -1,5 +1,23 @@
 # Milky Way Idle 插件
 
+## 收益2：多步冲泡利润
+
+当前版本：**20261201.0.10.99**。
+
+**[点击安装 / 订阅自动更新](https://raw.githubusercontent.com/yangjd0607/milkywayidle_plugins/master/outputs/MWI-Profit-Panel-II-brewing.user.js)**
+
+安装 Tampermonkey 后打开上述链接，将“收益2”作为独立脚本安装或更新，保留原版收益插件，停用旧的自定义副本。旧版禁用了自动更新，需手动安装本版一次；之后由脚本管理器按设置检查并下载本仓库的新版本，两边设置独立保存。
+
+- 保留原版利润面板功能，使用独立的“收益2”tab，可与原版“收益”并存。
+- 冲泡保留一步方案，新增仅沿配方“升级自”关系连接的两步、三步方案；普通配料按市场价计入成本，不连接茶叶箱等材料合成流程。
+- 合并计算各步耗时、饮品、成本、经验和额外掉落，中间升级产物自用，不重复计入买卖。
+- 任务加成只作用于命中任务的具体步骤，再汇总完整流程。
+- 左下角显示琥珀黄色 `2`、`3`；悬浮说明使用相同颜色，无文字阴影。
+
+已通过 JavaScript 语法检查，尚未完成所有游戏内功能及双插件并存验证。最小确认：刷新后切换“收益”和“收益2”，分别打开设置；茶叶箱只有一步方案，升级饮品存在对应两步/三步方案，悬浮详情仅在任务对应步骤显示加成。检查时无需启动游戏动作。
+
+原版由 MengLan、Q7 开发，原脚本采用 MIT 许可证。本仓库保留原作者署名及[原版基线](outputs/upstream/MWI-Profit-Panel-II-20261119.0.10.93.user.js)，后续上游更新按[维护规则](AGENTS.md)比对合并，再发布自定义版。
+
 ## 市场最优档与限价提示
 
 当前版本：**20261201.0.10.5**。
@@ -19,6 +37,10 @@
 [详细使用说明、价格分段与最小手动确认](outputs/MWI-Market-Tier-Highlighter-使用说明.md)
 
 ## 发布新版本
+
+收益2：修改 `outputs/MWI-Profit-Panel-II-brewing.user.js` 后自动递增 `@version`，同步本文件及 `AGENTS.md`，运行 `node --check outputs/MWI-Profit-Panel-II-brewing.user.js` 后提交并推送 `master`。保持脚本名称、namespace 和固定 Raw 更新地址不变；上游原插件更新需先合并，不能直接覆盖。
+
+独立市场插件：
 
 1. 修改 `outputs/MWI-Market-Tier-Highlighter.user.js`，递增头部 `@version`，并同步本文件和使用说明的版本号。
 2. 保持 `@name`、`@namespace`、`@updateURL` 和 `@downloadURL` 稳定。
