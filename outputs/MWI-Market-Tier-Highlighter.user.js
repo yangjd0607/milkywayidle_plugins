@@ -2,7 +2,7 @@
 // @name         MWI 市场最优档与限价提示
 // @name:en      MWI Market Tier & Price Limit Highlighter
 // @namespace    local.codex.mwi.market-tier-highlighter
-// @version      20261201.0.10.9
+// @version      20261201.0.10.10
 // @description  直接显示低于卖一一档的建议卖价及与买一的关系；新出售挂牌自动预填，保留市场档位和限价提示。
 // @match        https://www.milkywayidle.com/*
 // @match        https://test.milkywayidle.com/*
@@ -20,6 +20,7 @@
     'use strict';
 
     const PREFIX = 'mwi-market-tier';
+    const QUANTITY_COLOR_PROPERTY = '--mwi-market-tier-quantity-color';
     if (document.getElementById(`${PREFIX}-style`)) return;
     const selector = name => `[class*="MarketplacePanel_${name}__"]`;
     const marked = new Set();
@@ -62,6 +63,11 @@
         .${PREFIX}-sell-preview small { display: block; color: #c4c9d4; }
         .${PREFIX}-sell-preview[data-location="modal"] { margin: 6px 0; padding: 5px 8px; line-height: 1.5; }
         .${PREFIX}-sell-preview[data-location="modal"] strong { font-size: 13px; }
+        [data-mwi-market-tier^="quantity"] {
+            color: var(${QUANTITY_COLOR_PROPERTY}) !important; font-weight: 600;
+        }
+        [data-mwi-market-tier="quantity-best"] { font-weight: 700; }
+        [data-mwi-market-tier^="quantity"] :is(span, b, strong) { color: inherit !important; }
     `;
     document.head.appendChild(style);
 
@@ -187,23 +193,8 @@
             side = hasClass(header, 'asks') ? 'asks' : hasClass(header, 'bids') ? 'bids' : null;
             priceColumn = 1;
         }
-        return side ? { side, priceColumn, header } : null;
-    }
-
-    function actionButton(row, side) {
-        const cell = row.cells[row.cells.length - 1];
-        if (!cell) return null;
-        const color = side === 'asks' ? 'buy' : 'sell';
-        const native = cell.querySelector(`[class*="Button_${color}__"]`);
-        if (native) return native;
-        const label = side === 'asks' ? /^(购买|買入|購買|买入|buy)(?:\s|[↑↗]|$)/i : /^(出售|卖出|賣出|sell)(?:\s|[↑↗]|$)/i;
-        // Buttons may be native divs, real buttons, or wrappers from market UI plugins.
-        const clickable = [...cell.querySelectorAll('button, [role="button"], [class*="Button_button"], a')]
-            .find(element => label.test(pageText(element)));
-        if (clickable) return clickable;
-        return [...cell.querySelectorAll('div')]
-            .filter(element => label.test(pageText(element)))
-            .sort((a, b) => a.querySelectorAll('*').length - b.querySelectorAll('*').length)[0] || null;
+        const quantityColumn = labels.findIndex(label => /^(数量|數量|quantity)$/i.test(label.trim()));
+        return side ? { side, priceColumn, quantityColumn: quantityColumn >= 0 ? quantityColumn : 0, header } : null;
     }
 
     function boundsFor(panel, source) {
@@ -247,17 +238,29 @@
             if (saved.original === null) button.removeAttribute('title');
             else button.setAttribute('title', saved.original);
         }
+        if (saved?.quantityStyle && button.style.getPropertyValue(QUANTITY_COLOR_PROPERTY) === saved.quantityColor) {
+            if (saved.quantityStyle.value) button.style.setProperty(QUANTITY_COLOR_PROPERTY, saved.quantityStyle.value, saved.quantityStyle.priority);
+            else button.style.removeProperty(QUANTITY_COLOR_PROPERTY);
+        }
         originalTitles.delete(button);
         marked.delete(button);
     }
 
-    function mark(button, kind, title, touched) {
+    function mark(button, kind, title, touched, quantityColor = null) {
         let saved = originalTitles.get(button);
         if (!saved) {
             saved = { original: button.getAttribute('title'), owned: '' };
             originalTitles.set(button, saved);
         } else if (button.getAttribute('title') !== saved.owned) {
             saved.original = button.getAttribute('title');
+        }
+        if (quantityColor) {
+            if (!saved.quantityStyle) saved.quantityStyle = {
+                value: button.style.getPropertyValue(QUANTITY_COLOR_PROPERTY),
+                priority: button.style.getPropertyPriority(QUANTITY_COLOR_PROPERTY)
+            };
+            if (button.style.getPropertyValue(QUANTITY_COLOR_PROPERTY) !== quantityColor) button.style.setProperty(QUANTITY_COLOR_PROPERTY, quantityColor);
+            saved.quantityColor = button.style.getPropertyValue(QUANTITY_COLOR_PROPERTY);
         }
         const tooltip = saved.original ? `${saved.original}\n${title}` : title;
         if (button.dataset.mwiMarketTier !== kind) button.dataset.mwiMarketTier = kind;
@@ -288,33 +291,44 @@
     }
 
     function updateTable(table, info, source, bounds, touched) {
-        const { side } = info;
+        const { side, quantityColumn } = info;
         const { rows, quotes } = readTable(table, info, source);
-        // Native books are sorted: the first sell row is the lowest ask, the first
-        // buy row is the highest bid. A missing later quote never blocks this row.
-        const complete = rows.length > 0 && quotes.every(quote => quote?.exact);
-        const best = complete ? quotes.reduce((a, b) =>
-            (side === 'asks' ? b.value < a.value : b.value > a.value) ? b : a) : quotes[0];
+        const groupKey = quote => !quote ? null : quote.exact ? `price:${quote.value}` : `display:${quote.normalized || quote.text}`;
+        const groups = new Map();
+        quotes.forEach((quote, index) => {
+            const key = groupKey(quote);
+            if (!key) return;
+            if (!groups.has(key)) groups.set(key, { quote, outside: false });
+            groups.get(key).outside ||= !!(bounds && quote.exact && (quote.value < bounds.min || quote.value > bounds.max)) || hasClass(rows[index], 'outsideRange');
+        });
+        // Buy and sell books each start with their best price. All equal-price
+        // rows share one group color, independent of quantity or account ownership.
+        const ranked = [...groups.entries()].sort((a, b) => side === 'asks' ?
+            a[1].quote.value - b[1].quote.value : b[1].quote.value - a[1].quote.value);
+        const bestKnown = quotes.every(quote => quote?.exact) || groupKey(quotes[0]) === ranked[0]?.[0];
+        const palette = ['#86efac', '#93c5fd', '#fcd34d', '#c4b5fd', '#fda4af', '#67e8f9', '#fdba74', '#f9a8d4'];
+        ranked.forEach(([, group], index) => {
+            group.rank = index;
+            group.best = index === 0 && bestKnown && !group.outside;
+            group.color = index === 0 && !group.best ? '#b4bdcf' : palette[index] ||
+                `hsl(${((index - palette.length) * 137.508 + 15) % 360} 80% 76%)`;
+        });
         rows.forEach((row, index) => {
-            const button = actionButton(row, side);
-            // Leave native Cancel buttons alone; there is no own-order classification.
-            if (!button) return;
+            const quantity = row.cells[quantityColumn];
             const quote = quotes[index];
-            const price = quote?.value;
-            const outside = (bounds && quote?.exact && (price < bounds.min || price > bounds.max)) || hasClass(row, 'outsideRange');
-            const isBest = complete ? price === best.value : index === 0 ||
-                (quote?.exact && best?.exact && price === best.value);
-            // Order rows only get a green outline on the best tier, including
-            // every exact/reconstructed tie. Other rows retain their native UI.
-            if (outside || !isBest) return;
+            const group = groups.get(groupKey(quote));
+            if (!quantity || !group) return;
+            const isBest = group.best;
             const tier = side === 'asks' ? tr('最低卖价', 'Lowest ask') : tr('最高买价', 'Highest bid');
-            const description = tr('市场最优档（同价均标绿；成交顺序仍按游戏队列）', 'Best market tier (all ties green; native queue order still applies)');
-            const lines = [description, `${tr('本档价格', 'Price')}: ${quote?.exact ? priceText(price) : quote?.text || tr('未读取到价格文字', 'Price text unavailable')}`];
-            if (best) lines.push(`${tier}: ${best.exact ? priceText(best.value) : best.text}`);
-            if (!quote?.exact) lines.push(tr('按页面原生排序识别档位；缩写价格不用于确认并列或限价。', 'Tier follows native table order; abbreviated prices do not confirm ties or price limits.'));
+            const description = isBest ? `${tier} · ${tr('最优价格组', 'Best price group')}` :
+                `${tr('价格组', 'Price group')} ${group.rank + 1}`;
+            const lines = [description, `${tr('本档价格', 'Price')}: ${quote.exact ? priceText(quote.value) : quote.text}`,
+                tr('同价数量同色；成交顺序仍按游戏队列', 'Equal-price quantities share a color; native queue order still applies')];
+            if (!quote.exact) lines.push(tr('仅按页面显示价格分组，精确值尚未确认', 'Grouped by displayed price; exact value not confirmed'));
+            if (group.outside) lines.push(tr('成交区间外，可能受边界限制或延迟成交', 'Outside range; band limits or delayed execution may apply'));
             lines.push(bounds ? `${tr('可交易区间', 'Tradable range')}: ${priceText(bounds.min)} – ${priceText(bounds.max)}` :
                 tr('交易上下限未能读取，不推测限价', 'Price limits unavailable; no inferred limits'));
-            mark(button, 'best', lines.join('\n'), touched);
+            mark(quantity, isBest ? 'quantity-best' : 'quantity', lines.join('\n'), touched, group.color);
         });
     }
 
