@@ -2,7 +2,7 @@
 // @name         MWI 市场最优档与限价提示
 // @name:en      MWI Market Tier & Price Limit Highlighter
 // @namespace    local.codex.mwi.market-tier-highlighter
-// @version      20261201.0.10.7
+// @version      20261201.0.10.8
 // @description  直接显示低于卖一一档的建议卖价及与买一的关系；新出售挂牌自动预填，保留市场档位和限价提示。
 // @match        https://www.milkywayidle.com/*
 // @match        https://test.milkywayidle.com/*
@@ -409,7 +409,7 @@
         return { panel, key, itemHrid: source?.book.itemHrid, level, ask, bid, bounds, price, previous, reason };
     }
 
-    function priceRelation(price, bid, bounds) {
+    function priceRelation(price, ask, bid, bounds) {
         if (!validPrice(price)) return { tone: 'limit', text: tr('未读取到当前填写价格', 'Current price not readable') };
         if (!bounds) return { tone: 'limit', text: tr('成交区间未读取，暂不判断成交方式', 'Tradable range unavailable; execution status not assessed') };
         if (bounds && (price < bounds.min || price > bounds.max)) return { tone: 'other', text:
@@ -418,12 +418,15 @@
             return { tone: 'other', text: price === bid.value ? tr('等于右一（买一），可能直接成交', 'Equals the highest bid; may execute immediately') :
                 tr('低于右一（买一），可能直接成交', 'Below the highest bid; may execute immediately') };
         }
-        if (bounds && price === bounds.min) return { tone: 'limit', text: tr('已到成交下限，不能再有效压低一档', 'At the tradable minimum; cannot undercut effectively') };
-        if (bounds && price === bounds.max) return { tone: 'limit', text: tr('已到成交上限', 'At the tradable maximum') };
         if (!bid?.exact) return { tone: 'limit', text: tr('缺少精确右一价，无法确认是否会直接成交', 'Exact highest bid unavailable; execution status unknown') };
         if (bounds && (bid.value < bounds.min || bid.value > bounds.max)) return { tone: 'limit', text:
             tr('右一在成交区间外，不能仅按报价判断即时成交', 'Highest bid is outside the tradable range; execution is uncertain') };
-        return { tone: 'best', text: tr('高于右一（买一），按卖单排队', 'Above the highest bid; queues as an ask') };
+        if (!ask?.exact) return { tone: 'limit', text: tr('缺少精确左一价，无法确认卖价是否更优', 'Exact lowest ask unavailable; sell-price competitiveness unknown') };
+        if (price < ask.value) return { tone: 'best', text:
+            tr('低于左一（卖一），高于右一（买一）', 'Below the lowest ask and above the highest bid') };
+        if (price === ask.value) return { tone: 'limit', text:
+            tr('等于左一（卖一），高于右一（买一），同价排队', 'Equals the lowest ask and exceeds the highest bid; queues at the same price') };
+        return { tone: 'limit', text: tr('高于左一（卖一），卖价不占优', 'Above the lowest ask; less competitive sell price') };
     }
 
     function saleModal() {
@@ -452,7 +455,9 @@
     function modalContext(context, modal) {
         const source = marketState(modal);
         const level = parseLevel(source?.state.enhancementLevelInput);
-        if (!source || level === null || level === context.level) return context;
+        const fullAsk = exactNumber(pageText(modal.querySelector(selector('bestPrice'))));
+        if (!source || level === null || level === context.level) return fullAsk === null ? context :
+            { ...context, ask: { value: fullAsk, exact: true, text: priceText(fullAsk) } };
         const quote = side => {
             const value = source.book.orderBooks?.[level]?.[side]?.[0]?.price;
             return validPrice(value) ? { value, exact: true, text: priceText(value) } : null;
@@ -478,7 +483,7 @@
         }
         const price = quote?.exact ? quote.value : null;
         const relation = !modal && !quote ? { tone: 'limit', text: context.reason || tr('未读取到卖一数值', 'Lowest ask number not readable') } :
-            priceRelation(price, context.bid, context.bounds);
+            priceRelation(price, context.ask, context.bid, context.bounds);
         const label = quote ? (quote.exact ? priceText(quote.value) : quote.text) : '—';
         const ask = context.ask ? (context.ask.exact ? priceText(context.ask.value) : context.ask.text) : '—';
         const bid = context.bid ? (context.bid.exact ? priceText(context.bid.value) : context.bid.text) : '—';
@@ -496,7 +501,7 @@
                 `${tr('比卖一低', 'Below lowest ask by')} ${priceText(context.ask.value - context.price)}` : '',
             !modal && context.previous !== null && context.price !== context.previous ? tr('建议价已停在成交区间边界', 'Suggestion stops at the tradable boundary') : '',
             !modal ? context.reason : '',
-            notice?.key === context.key ? notice.text : '',
+            notice?.key === context.key && (!modal || notice.price == null || notice.price === price) ? notice.text : '',
             modal ? tr('可手动改价，确认出售仍由你操作', 'Edit freely; submit the listing yourself') :
                 context.price !== null && context.bounds ? tr('点击“新出售挂牌”后仅预填一次', 'Prefills once when you open New Sell Listing') : ''
         ].filter(Boolean).join(' · ');
@@ -513,9 +518,9 @@
             .find(button => /新出售|新卖出|新增出售|new\s*sell\s*listing/i.test(pageText(button)));
     }
 
-    function finishSale(text) {
+    function finishSale(text, price = null) {
         if (!pendingSale) return;
-        saleNotices.set(pendingSale.context.panel, { key: pendingSale.context.key, text });
+        saleNotices.set(pendingSale.context.panel, { key: pendingSale.context.key, text, price });
         pendingSale = null;
         schedule();
     }
@@ -569,7 +574,7 @@
             if (!applied?.exact) return;
             finishSale(applied.value === context.price ?
                 `${tr('已默认填入', 'Prefilled')} ${priceText(applied.value)}` :
-                `${tr('游戏采用价格', 'Game applied price')} ${priceText(applied.value)}${tr('，请手动确认', '; please review')}`);
+                `${tr('游戏采用价格', 'Game applied price')} ${priceText(applied.value)}${tr('，请手动确认', '; please review')}`, applied.value);
         }
     }
 
