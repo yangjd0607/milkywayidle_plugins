@@ -2,7 +2,7 @@
 // @name         MWI 市场最优档与限价提示
 // @name:en      MWI Market Tier & Price Limit Highlighter
 // @namespace    local.codex.mwi.market-tier-highlighter
-// @version      20261201.0.10.6
+// @version      20261201.0.10.7
 // @description  直接显示低于卖一一档的建议卖价及与买一的关系；新出售挂牌自动预填，保留市场档位和限价提示。
 // @match        https://www.milkywayidle.com/*
 // @match        https://test.milkywayidle.com/*
@@ -44,22 +44,6 @@
             box-shadow: 0 0 0 1px #35151d !important;
         }
         [data-mwi-market-tier="outside"] { outline-style: dashed !important; }
-        .${PREFIX}-badge {
-            display: inline-block; margin: 2px 0 2px 6px; padding: 1px 4px;
-            border: 1px solid currentColor; border-radius: 4px; font: 600 10px/1.4 sans-serif;
-            color: #86efac; background: #10251b; vertical-align: middle;
-            white-space: nowrap; pointer-events: none; text-shadow: none;
-        }
-        .${PREFIX}-badge[data-kind="limit"] { color: #fcd34d; background: #33280e; }
-        .${PREFIX}-badge[data-kind="outside"] { color: #fda4af; background: #35151d; }
-        .${PREFIX}-legend {
-            margin: 7px 0 9px; padding: 6px 8px; border: 1px solid #454758;
-            border-radius: 5px; color: #d9dce8; background: #191c29;
-            font-size: 11px; line-height: 1.6; text-align: center;
-        }
-        .${PREFIX}-legend [data-tone="best"] { color: #86efac; }
-        .${PREFIX}-legend [data-tone="other"] { color: #fda4af; }
-        .${PREFIX}-legend [data-tone="limit"] { color: #fcd34d; }
         [data-mwi-market-tier="limit"] {
             outline: 2px solid #fcd34d !important; outline-offset: 2px !important;
         }
@@ -87,7 +71,7 @@
     // React is read-only. Prefilling uses the native DOM input/change/blur flow,
     // never setState, private trading handlers, or automatic submission.
     function marketState(element) {
-        const key = Object.keys(element).find(key =>
+        const key = Object.getOwnPropertyNames(element).find(key =>
             key.startsWith('__reactFiber$') || key.startsWith('__reactInternalInstance$'));
         let fiber = key && element[key];
         for (let depth = 0; fiber && depth < 60; depth++, fiber = fiber.return) {
@@ -127,8 +111,38 @@
         const match = normalized.match(/^(\d+(?:\.\d+)?)([KMBT])$/i);
         if (!match) return null;
         const unit = { K: 1e3, M: 1e6, B: 1e9, T: 1e12 }[match[2].toUpperCase()];
-        const value = Number(match[1]) * unit;
-        return Number.isFinite(value) && value > 0 ? { value, exact: false, text: text.trim() } : null;
+        const value = Number(`${match[1]}e${Math.log10(unit)}`);
+        return Number.isFinite(value) && value > 0 ? {
+            value, exact: false, text: text.trim(), unit,
+            normalized: `${Number(match[1])}${match[2].toUpperCase()}`
+        } : null;
+    }
+
+    // The native marketplace truncates to 2/1/0 decimal places according to
+    // the scaled value (<100 / <1000 / >=1000). K starts at 100,000, M at
+    // 10,000,000, B at 10,000,000,000. This is not a generic compact formatter.
+    function nativePriceFormat(value) {
+        if (value < 100000) return { label: String(Math.floor(value)), quantum: 1 };
+        const [unit, suffix] = value < 1e7 ? [1e3, 'K'] : value < 1e10 ? [1e6, 'M'] :
+            value < 1e13 ? [1e9, 'B'] : [1e12, 'T'];
+        const scaled = value / unit;
+        const decimals = scaled < 100 ? 2 : scaled < 1000 ? 1 : 0;
+        const quantum = unit / 10 ** decimals;
+        return { label: `${Math.floor(value / quantum) * quantum / unit}${suffix}`, quantum };
+    }
+
+    function resolveQuote(quote, level) {
+        if (!quote || quote.exact || level === null || !validPrice(quote.value) || quote.value > 1e12) return quote;
+        const format = nativePriceFormat(quote.value);
+        if (format.label !== quote.normalized) return quote;
+        // A native 256K price is in [256000,256100). At this price the ordinary
+        // tick is 1000, so the only legal tier is 256000. Confirm uniqueness;
+        // never treat an arbitrary rounded number as an exact order-book price.
+        const first = binPrice(quote.value, level, true);
+        const upper = quote.value + format.quantum;
+        const next = first >= 1e12 ? Infinity : binPrice(first + 1, level, true);
+        if (first < quote.value || first >= upper || next < upper || nativePriceFormat(first).label !== quote.normalized) return quote;
+        return { ...quote, value: first, exact: true, recovered: true };
     }
 
     function domPrice(cell) {
@@ -249,20 +263,6 @@
         touched.add(button);
     }
 
-    function badge(cell, label, kind, touchedBadges) {
-        if (!label) return;
-        if (!cell) return;
-        let element = cell.querySelector(`.${PREFIX}-badge`);
-        if (!element) {
-            element = document.createElement('span');
-            element.className = `${PREFIX}-badge`;
-            cell.appendChild(element);
-        }
-        if (element.textContent !== label) element.textContent = label;
-        if (element.dataset.kind !== kind) element.dataset.kind = kind;
-        touchedBadges.add(element);
-    }
-
     function readTable(table, info, source) {
         const { side, priceColumn, header } = info;
         const rows = [...table.rows].filter(row =>
@@ -274,23 +274,23 @@
         // The native table renders one row per book entry, including own listings.
         // If a game update or another plugin changes that structure, don't bind by index.
         const useBook = Array.isArray(orders) && orders.length === rows.length;
+        const level = source?.level ?? selectedLevel(table.closest(selector('marketListings')), null);
         const quotes = rows.map((row, index) => {
             const dom = domPrice(row.cells[priceColumn]);
             const raw = useBook ? orders[index]?.price : null;
-            return !dom?.exact && validPrice(raw) ? { value: raw, exact: true, text: priceText(raw) } : dom;
+            return !dom?.exact && validPrice(raw) ? { value: raw, exact: true, text: priceText(raw) } : resolveQuote(dom, level);
         });
         return { rows, quotes };
     }
 
-    function updateTable(table, info, source, bounds, touched, touchedBadges) {
-        const { side, priceColumn } = info;
+    function updateTable(table, info, source, bounds, touched) {
+        const { side } = info;
         const { rows, quotes } = readTable(table, info, source);
         // Native books are sorted: the first sell row is the lowest ask, the first
         // buy row is the highest bid. A missing later quote never blocks this row.
         const complete = rows.length > 0 && quotes.every(quote => quote?.exact);
         const best = complete ? quotes.reduce((a, b) =>
             (side === 'asks' ? b.value < a.value : b.value > a.value) ? b : a) : quotes[0];
-        let decorated = 0;
         rows.forEach((row, index) => {
             const button = actionButton(row, side);
             // Leave native Cancel buttons alone; there is no own-order classification.
@@ -300,29 +300,18 @@
             const outside = (bounds && quote?.exact && (price < bounds.min || price > bounds.max)) || hasClass(row, 'outsideRange');
             const isBest = complete ? price === best.value : index === 0 ||
                 (quote?.exact && best?.exact && price === best.value);
-            // Different shortened prices still establish rank; identical rounded
-            // text does not prove a tie. Leave only those ambiguous rows uncolored.
-            if (!outside && !isBest && (!quote || !best || price === best.value)) return;
-            const kind = outside ? 'outside' : isBest ? 'best' : 'other';
-            const atMin = bounds && quote?.exact && price === bounds.min;
-            const atMax = bounds && quote?.exact && price === bounds.max;
-            const limit = atMin && atMax ? tr('上下限', 'MIN/MAX') : atMin ? tr('下限', 'MIN') : atMax ? tr('上限', 'MAX') : '';
+            // Order rows only get a green outline on the best tier, including
+            // every exact/reconstructed tie. Other rows retain their native UI.
+            if (outside || !isBest) return;
             const tier = side === 'asks' ? tr('最低卖价', 'Lowest ask') : tr('最高买价', 'Highest bid');
-            const description = outside ? tr('区间外仍可挂单；受区间边界限制，按此价格成交可能需要等待', 'Outside-range listings are allowed; band limits may delay execution at this price') :
-                isBest ? tr('市场最优档（同价均标绿；成交顺序仍按游戏队列）', 'Best market tier (all ties green; native queue order still applies)') :
-                    tr('非市场最优档', 'Not the best market tier');
+            const description = tr('市场最优档（同价均标绿；成交顺序仍按游戏队列）', 'Best market tier (all ties green; native queue order still applies)');
             const lines = [description, `${tr('本档价格', 'Price')}: ${quote?.exact ? priceText(price) : quote?.text || tr('未读取到价格文字', 'Price text unavailable')}`];
             if (best) lines.push(`${tier}: ${best.exact ? priceText(best.value) : best.text}`);
             if (!quote?.exact) lines.push(tr('按页面原生排序识别档位；缩写价格不用于确认并列或限价。', 'Tier follows native table order; abbreviated prices do not confirm ties or price limits.'));
             lines.push(bounds ? `${tr('可交易区间', 'Tradable range')}: ${priceText(bounds.min)} – ${priceText(bounds.max)}` :
                 tr('交易上下限未能读取，不推测限价', 'Price limits unavailable; no inferred limits'));
-            if (limit) lines.push(`${tr('已达到游戏价格', 'At game price limit')}: ${limit}`);
-            mark(button, kind, lines.join('\n'), touched);
-            const label = outside ? tr('越界', 'OUT') : limit || (isBest ? (side === 'asks' ? tr('卖一', 'ASK 1') : tr('买一', 'BID 1')) : '');
-            badge(row.cells[priceColumn], label, outside ? 'outside' : limit ? 'limit' : 'best', touchedBadges);
-            decorated++;
+            mark(button, 'best', lines.join('\n'), touched);
         });
-        return decorated;
     }
 
     const NORMAL_PRICE_TIERS = [
@@ -357,7 +346,7 @@
 
     function selectedLevel(panel, source) {
         if (source) return source.level;
-        const item = panel.querySelector(selector('currentItem'));
+        const item = panel?.querySelector(selector('currentItem'));
         if (!item) return null;
         // Materials may render only the icon/container, without an Item_item
         // wrapper. Absence of a native +level badge means ordinary price tiers.
@@ -403,7 +392,7 @@
         let previous = null;
         let reason = '';
         if (!ask) reason = tr('未读取到卖一数值', 'Lowest ask number could not be read');
-        else if (!ask.exact) reason = tr('卖一为显示缩写，尚未读取精确数值', 'Lowest ask is abbreviated; exact value unavailable');
+        else if (!ask.exact) reason = tr('卖一缩写无法唯一还原到合法档位', 'Lowest ask abbreviation does not identify one legal price tier');
         else if (level === null && ask.value >= 100) reason = tr('未识别强化等级，暂不推测档距', 'Enhancement level unavailable; tick size is unknown');
         else {
             // Use the lower side of a tier boundary: 400 -> 399, 800 -> 798,
@@ -447,10 +436,12 @@
         const controls = modal.querySelector(selector('priceInputs'));
         const input = controls?.querySelector('input');
         const typed = input && quoteFromText(input.value);
-        if (typed) return typed;
-        const displayed = domPrice(controls?.querySelector(selector('priceDisplay')) || controls?.querySelector(selector('input')));
-        if (displayed) return displayed;
+        // A literal typed value is an explicit amount, not a truncated label.
+        if (typed && validPrice(typed.value)) return { ...typed, exact: true };
         const source = marketState(modal);
+        const displayed = domPrice(controls?.querySelector(selector('priceDisplay')) || controls?.querySelector(selector('input')));
+        if (displayed) return resolveQuote(displayed, parseLevel(source?.state.enhancementLevelInput) ??
+            selectedLevel(modal.closest(selector('marketListings')), null));
         if (source?.state.isSell === true) {
             const value = source.state.isPriceEditing ? source.state.priceInputDraft : source.state.priceInput;
             return typeof value === 'number' ? (validPrice(value) ? { value, exact: true, text: priceText(value) } : null) : quoteFromText(value);
@@ -497,6 +488,7 @@
         const notice = saleNotices.get(context.panel);
         const detail = [
             `${tr('右一 / 买一', 'Highest bid')} ${bid}`,
+            !modal && context.ask?.recovered ? `${tr('页面卖价', 'Displayed ask')} ${context.ask.text} = ${priceText(context.ask.value)}` : '',
             context.bounds ? `${tr('成交区间', 'Tradable range')} ${priceText(context.bounds.min)}–${priceText(context.bounds.max)}` : '',
             !modal && context.previous !== null ?
                 `${context.level > 0 ? tr('强化 +', 'Enhanced +') + context.level : tr('普通档距', 'Normal tiers')} · ${tr('低一档原价', 'Previous tier before limits')} ${priceText(context.previous)}${context.previous < context.ask.value ? `（${tr('档差', 'Gap')} ${priceText(context.ask.value - context.previous)}）` : ''}` : '',
@@ -583,8 +575,6 @@
 
     function update() {
         const touched = new Set();
-        const touchedBadges = new Set();
-        const touchedLegends = new Set();
         const touchedPreviews = new Set();
         document.querySelectorAll(selector('marketListings')).forEach(panel => {
             const tables = [...panel.querySelectorAll('table')].map(table => ({ table, info: tableInfo(table) }))
@@ -592,9 +582,8 @@
             if (!tables.length) return;
             const source = marketState(tables[0].table);
             const bounds = boundsFor(panel, source);
-            let decorated = 0;
             tables.forEach(({ table, info }) => {
-                decorated += updateTable(table, info, source, bounds, touched, touchedBadges);
+                updateTable(table, info, source, bounds, touched);
             });
             const container = panel.querySelector(selector('orderBooksContainer')) || tables[0].table.parentElement;
             if (!container) return;
@@ -615,27 +604,9 @@
                     if (input) mark(input, relation.tone, relation.text, touched);
                 }
             }
-            let legend = panel.querySelector(`.${PREFIX}-legend`);
-            if (!legend) {
-                legend = document.createElement('div');
-                legend.className = `${PREFIX}-legend`;
-                container.before(legend);
-            }
-            const text = decorated ?
-                `<span data-tone="best">${tr('绿框：最低卖价 / 最高买价（含并列）', 'Green: lowest ask / highest bid (including ties)')}</span> · ` +
-                `<span data-tone="other">${tr('红框：其他档；虚线：越界', 'Red: other tiers; dashed: outside range')}</span> · ` +
-                `<span data-tone="limit">${tr('金标：游戏价格上下限', 'Gold badge: game price limits')}</span>` :
-                tr('未找到可标记的购买/出售按钮；取消按钮不着色。', 'No Buy/Sell actions to mark; Cancel buttons are unchanged.');
-            if (legend.innerHTML !== text) legend.innerHTML = text;
-            touchedLegends.add(legend);
         });
         for (const button of marked) if (!touched.has(button)) clearMark(button);
-        document.querySelectorAll(`.${PREFIX}-badge`).forEach(element => {
-            if (!touchedBadges.has(element)) element.remove();
-        });
-        document.querySelectorAll(`.${PREFIX}-legend`).forEach(element => {
-            if (!touchedLegends.has(element)) element.remove();
-        });
+        document.querySelectorAll(`.${PREFIX}-badge, .${PREFIX}-legend`).forEach(element => element.remove());
         document.querySelectorAll(`.${PREFIX}-sell-preview`).forEach(element => {
             if (!touchedPreviews.has(element)) element.remove();
         });
