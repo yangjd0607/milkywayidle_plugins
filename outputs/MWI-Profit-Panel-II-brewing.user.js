@@ -2,7 +2,7 @@
 // @name           MWI Profit Panel II - 收益2（多步冲泡）
 // @name:en        MWI Profit Panel II - Profit 2 (Multi-step Brewing)
 // @namespace      http://tampermonkey.net/mwi-profit-panel-2
-// @version        20261201.0.10.99
+// @version        20261201.0.10.100
 // @description    milkywayidle游戏利润插件，在右面板添加了根据当前市场数据计算出来的收益详情，掉落记录展示了掉落详情
 // @description:en The milkywayidle game profit plugin adds profit details calculated based on current market data to the right panel, and the drop log displays drop details.
 // @author       MengLan、Q7
@@ -35,8 +35,8 @@
       return document.getElementById(`mwi-profit2-${id}`);
     }
 
-    // 多步说明和卡片步数共用琥珀黄色，不使用文字阴影。
-    const BREWING_ACCENT_STYLE = 'color: #9a6700; text-shadow: none;';
+    // 左下角步数恢复最初的亮黄色，保留无文字阴影。
+    const BREWING_ACCENT_STYLE = 'color: #ffeb3b; text-shadow: none;';
 
     // Native dialogs avoid registering another global Bootstrap data API.
     class Profit2Modal {
@@ -4990,16 +4990,8 @@
             ${estimateLines.join('')}
         </div>
     ` : '';
-      const chainInfoHtml = data.stepCount > 1 ? `
-        <div style="${BREWING_ACCENT_STYLE} margin: 6px 0; font-size: 11px;">
-          <strong>${t(`${data.stepCount}步冲泡（按完整流程计算）`, `${data.stepCount}-step brewing (full chain)`)}</strong>
-          <div>${t('仅沿“升级自”连接工序，普通配料按市场价购入。原料数量按末步一次动作为一轮；升级产物自用，收入含各步额外掉落。', 'Steps follow only the upgrade-from item; other ingredients are bought at market prices. Quantities are per final action; upgrade products are consumed, and extra drops from all steps are included.')}</div>
-          ${data.chainSteps.map((step, index) => `<div>${index + 1}. ${escapeHtml(step.actionNames)} · ${t('动作/轮', 'actions/cycle')}: ${step.actionsPerCycle.toFixed(3)} · ${t('耗时占比', 'time share')}: ${(100 * step.hoursPerCycle * data.actionPerHour).toFixed(1)}% · ${t('效率', 'efficiency')}: ${step.totalEffBuff.toFixed(1)}%${step.isInTaskList ? ` · ${t('任务速度', 'task speed')}: ${(step.taskSpeedPercent || 0).toFixed(1)}%` : ''}</div>`).join('')}
-          <div>${t('下方加成表展示末步配方；每步按各自效率和任务速度计算。点击卡片跳转末步配方。', 'The buff table shows the final recipe; each step uses its own efficiency and task speed. Clicking opens the final recipe.')}</div>
-        </div>` : '';
       const content = `
         <div class="ItemTooltipText_name__2JAHA"><span>${data.actionNames}</span></div>
-            ${chainInfoHtml}
             
             ${estimateHtml}
 
