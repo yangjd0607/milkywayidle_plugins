@@ -2,7 +2,7 @@
 // @name         MWI 市场最优档与限价提示
 // @name:en      MWI Market Tier & Price Limit Highlighter
 // @namespace    local.codex.mwi.market-tier-highlighter
-// @version      20261202.0.10.13
+// @version      20261202.0.10.14
 // @description  只读显示建议卖价、成交风险和数量价格分组配色，不自动填价或交易。
 // @match        https://www.milkywayidle.com/*
 // @match        https://test.milkywayidle.com/*
@@ -34,6 +34,7 @@
     let timer = null;
     let observer;
     let activeSalePanel = null;
+    let previewDetailId = 0;
 
     const style = document.createElement('style');
     style.id = `${PREFIX}-style`;
@@ -62,7 +63,19 @@
         .${PREFIX}-sell-preview strong { color: #86efac; font-size: 14px; }
         .${PREFIX}-sell-preview[data-tone="other"] strong { color: #fda4af; }
         .${PREFIX}-sell-preview[data-tone="limit"] strong { color: #fcd34d; }
-        .${PREFIX}-sell-preview small { display: block; color: #c4c9d4; }
+        .${PREFIX}-preview-heading { display: flex; align-items: center; gap: 8px; }
+        .${PREFIX}-info-toggle {
+            flex: 0 0 auto; width: 22px; height: 22px; padding: 0; border: 0;
+            background: transparent; color: #cbd5e1; font: 18px/22px sans-serif;
+            cursor: pointer; border-radius: 50%;
+        }
+        .${PREFIX}-info-toggle:hover { color: #fff; background: #ffffff18; }
+        .${PREFIX}-info-toggle:focus-visible { outline: 2px solid #93c5fd; outline-offset: 2px; }
+        .${PREFIX}-info-body {
+            margin-top: 6px; padding-top: 6px; border-top: 1px solid #ffffff24;
+            color: #c4c9d4; font-size: 11px; line-height: 1.6;
+            white-space: pre-line; overflow-wrap: anywhere;
+        }
         .${PREFIX}-sell-preview[data-location="modal"] { margin: 6px 0; padding: 5px 8px; line-height: 1.5; }
         .${PREFIX}-sell-preview[data-location="modal"] strong { font-size: 13px; }
         [data-mwi-market-tier^="quantity"] {
@@ -492,21 +505,39 @@
             element.className = `${PREFIX}-sell-preview`;
             element.dataset.location = location;
             const main = document.createElement('div');
-            main.append(document.createElement('strong'));
-            element.append(main);
-            if (!modal) element.append(document.createElement('small'));
+            main.className = `${PREFIX}-preview-heading`;
+            const info = document.createElement('button');
+            info.type = 'button';
+            info.className = `${PREFIX}-info-toggle`;
+            info.textContent = 'ⓘ';
+            info.setAttribute('aria-label', tr('价格详情', 'Price details'));
+            info.setAttribute('aria-expanded', 'false');
+            info.title = tr('点击查看详情', 'Click to show details');
+            const body = document.createElement('div');
+            body.className = `${PREFIX}-info-body`;
+            body.id = `${PREFIX}-details-${++previewDetailId}`;
+            body.hidden = true;
+            info.setAttribute('aria-controls', body.id);
+            info.addEventListener('click', event => {
+                event.stopPropagation();
+                body.hidden = !body.hidden;
+                info.setAttribute('aria-expanded', String(!body.hidden));
+                info.title = body.hidden ? tr('点击查看详情', 'Click to show details') : tr('点击收起详情', 'Click to hide details');
+            });
+            main.append(document.createElement('strong'), info);
+            element.append(main, body);
             placement.before(element);
         }
         const price = quote?.exact ? quote.value : null;
-        const relation = !modal && !quote ? { tone: 'limit', text: context.reason || tr('未读取到卖一数值', 'Lowest ask number not readable') } :
+        const relation = !modal && !quote ? { tone: 'limit', brief: tr('暂无法计算', 'Unavailable'), text: context.reason || tr('未读取到卖一数值', 'Lowest ask number not readable') } :
             priceRelation(price, context.ask, context.bid, context.bounds);
         const label = quote ? (quote.exact ? priceText(quote.value) : quote.text) : '—';
         const ask = context.ask ? (context.ask.exact ? priceText(context.ask.value) : context.ask.text) : '—';
         const bid = context.bid ? (context.bid.exact ? priceText(context.bid.value) : context.bid.text) : '—';
-        const heading = modal ? `${tr('卖价', 'Sell price')} ${label} · ${relation.brief || relation.text}` : quote ?
-            `${tr('卖一', 'Lowest ask')} ${ask} → ${tr('建议卖价', 'Suggested sell price')} ${label} · ${relation.text}` :
-            `${tr('卖一', 'Lowest ask')} ${ask} · ${relation.text}`;
+        const heading = `${modal ? tr('卖价', 'Sell price') : tr('建议卖价', 'Suggested sell price')} ${label} · ${relation.brief || relation.text}`;
         const detail = [
+            relation.text,
+            `${tr('左一 / 卖一', 'Lowest ask')} ${ask}`,
             `${tr('右一 / 买一', 'Highest bid')} ${bid}`,
             !modal && context.ask?.recovered ? `${tr('页面卖价', 'Displayed ask')} ${context.ask.text} = ${priceText(context.ask.value)}` : '',
             context.bounds ? `${tr('成交区间', 'Tradable range')} ${priceText(context.bounds.min)}–${priceText(context.bounds.max)}` : '',
@@ -517,13 +548,11 @@
             !modal && context.previous !== null && context.price !== context.previous ? tr('建议价已停在成交区间边界', 'Suggestion stops at the tradable boundary') : '',
             !modal ? context.reason : '',
             tr('仅作价格参考', 'Price guidance only')
-        ].filter(Boolean).join(' · ');
+        ].filter(Boolean).join('\n');
         if (element.dataset.tone !== relation.tone) element.dataset.tone = relation.tone;
         if (element.querySelector('strong').textContent !== heading) element.querySelector('strong').textContent = heading;
-        if (modal) {
-            const tooltip = `${relation.text}\n${detail}`;
-            if (element.title !== tooltip) element.title = tooltip;
-        } else if (element.querySelector('small').textContent !== detail) element.querySelector('small').textContent = detail;
+        const body = element.querySelector(`.${PREFIX}-info-body`);
+        if (body.textContent !== detail) body.textContent = detail;
         touchedPreviews.add(element);
         return relation;
     }
