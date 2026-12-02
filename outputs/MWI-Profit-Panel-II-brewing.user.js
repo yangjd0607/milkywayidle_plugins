@@ -2,7 +2,7 @@
 // @name           MWI Profit Panel II - 收益2（多步冲泡）
 // @name:en        MWI Profit Panel II - Profit 2 (Multi-step Brewing)
 // @namespace      http://tampermonkey.net/mwi-profit-panel-2
-// @version        20261201.0.10.100
+// @version        20261202.0.10.101
 // @description    milkywayidle游戏利润插件，在右面板添加了根据当前市场数据计算出来的收益详情，掉落记录展示了掉落详情
 // @description:en The milkywayidle game profit plugin adds profit details calculated based on current market data to the right panel, and the drop log displays drop details.
 // @author       MengLan、Q7
@@ -3638,7 +3638,125 @@
       _skillLevelMap = null;
       _cachedSkillsRef = null;
     }
-    function ProfitCaculation(action, marketJson) {
+    const SCROLL_SIMULATIONS = [
+      { key: 'gourmet', field: 'gathering', zh: '美食', en: 'Gourmet', type: '/buff_types/gourmet' },
+      { key: 'efficiency', field: 'efficiency', zh: '效率', en: 'Efficiency', type: '/buff_types/efficiency' },
+      { key: 'action_speed', field: 'action_speed', zh: '行动速度', en: 'Action Speed', type: '/buff_types/action_speed' }
+    ];
+    let scrollMemoryCharacter = null;
+    let scrollEffectMemory = {};
+    let observedScrollSource = null;
+    let observedScrollEffects = null;
+    let bestScrollSimulationResult = null;
+    let hasMissingScrollResults = false;
+
+    function getScrollMode(key) {
+      const mode = globals.profitSettings?.scrollSimulationModes?.[key];
+      return ['on', 'off'].includes(mode) ? mode : 'default';
+    }
+
+    function scrollAppliesToAction(scroll, actionType) {
+      if (scroll.key === 'gourmet') return ['/action_types/cooking', '/action_types/brewing'].includes(actionType);
+      return ['/action_types/milking', '/action_types/foraging', '/action_types/woodcutting',
+        '/action_types/cheesesmithing', '/action_types/crafting', '/action_types/tailoring',
+        '/action_types/cooking', '/action_types/brewing', '/action_types/alchemy'].includes(actionType);
+    }
+
+    // Read exact buff types, so removing Gourmet never removes a Gathering scroll.
+    function readScrollEffects() {
+      const characterKey = String(globals.characterId || 'pending');
+      const storageKey = `profit2_scroll_effects_${characterKey}`;
+      if (scrollMemoryCharacter !== characterKey) {
+        scrollMemoryCharacter = characterKey;
+        observedScrollSource = null;
+        observedScrollEffects = null;
+        try {
+          const stored = GM_getValue(storageKey, '{}');
+          scrollEffectMemory = typeof stored === 'string' ? JSON.parse(stored) : stored;
+          if (!scrollEffectMemory || typeof scrollEffectMemory !== 'object' || Array.isArray(scrollEffectMemory)) scrollEffectMemory = {};
+        } catch (_) { scrollEffectMemory = {}; }
+      }
+      const source = globals.initCharacterData_personalActionTypeBuffsMap;
+      if (observedScrollEffects && observedScrollSource === source) return observedScrollEffects;
+      const entries = source instanceof Map ? [...source.entries()] : Object.entries(source || {});
+      const active = new Map();
+      let changed = false;
+      for (const [rawType, rawBuffs] of entries) {
+        if (!Array.isArray(rawBuffs)) continue;
+        const actionType = `/action_types/${rawType.replace('/action_types/', '').replace('/actions/', '').split('/')[0]}`;
+        const values = {};
+        for (const scroll of SCROLL_SIMULATIONS) {
+          if (!scrollAppliesToAction(scroll, actionType)) continue;
+          const value = Buff.fromBuffs(rawBuffs.filter(buff => buff?.typeHrid === scroll.type))[scroll.field];
+          values[scroll.key] = value;
+          if (Number.isFinite(value) && value > 0) {
+            if (!scrollEffectMemory[scroll.key] || typeof scrollEffectMemory[scroll.key] !== 'object') scrollEffectMemory[scroll.key] = {};
+            if (scrollEffectMemory[scroll.key][actionType] !== value) {
+              scrollEffectMemory[scroll.key][actionType] = value;
+              changed = true;
+            }
+          }
+        }
+        active.set(actionType, values);
+      }
+      observedScrollSource = source;
+      observedScrollEffects = active;
+      if (changed && globals.characterId) {
+        try { GM_setValue(storageKey, JSON.stringify(scrollEffectMemory)); } catch (_) {}
+      }
+      return active;
+    }
+
+    function applyScrollSimulation(actualBuff, actionType) {
+      const active = readScrollEffects().get(actionType) || {};
+      const buff = Object.assign(new Buff(), actualBuff);
+      const missing = [];
+      for (const scroll of SCROLL_SIMULATIONS) {
+        const mode = getScrollMode(scroll.key);
+        if (mode === 'default' || !scrollAppliesToAction(scroll, actionType)) continue;
+        const current = active[scroll.key] || 0;
+        const remembered = scrollEffectMemory[scroll.key]?.[actionType];
+        const target = mode === 'off' ? 0 : current > 0 ? current : remembered;
+        if (mode === 'on' && !(Number.isFinite(target) && target > 0)) {
+          missing.push(t(scroll.zh, scroll.en));
+          continue;
+        }
+        buff[scroll.field] += target - current;
+      }
+      return { buff, missing };
+    }
+
+    function generateScrollSimulationControls() {
+      return `<div class="mwi-profit2-scroll-controls" style="display:flex; align-items:center; flex-wrap:wrap; gap:6px; margin:0 10px 8px; font-size:12px;">
+        ${SCROLL_SIMULATIONS.map(scroll => `<button type="button" role="checkbox" aria-checked="mixed" data-mwi-profit2-scroll="${scroll.key}" style="background:#22283a; color:#ffd54f; border:1px solid #6b7280; border-radius:4px; padding:3px 6px; cursor:pointer;"></button>`).join('')}
+        <span class="mwi-profit2-scroll-day-profit" style="color:#ffeb3b;"></span>
+      </div>`;
+    }
+
+    function syncScrollSimulationControls(panel) {
+      for (const scroll of SCROLL_SIMULATIONS) {
+        const button = panel.querySelector(`[data-mwi-profit2-scroll="${scroll.key}"]`);
+        if (!button) continue;
+        const mode = getScrollMode(scroll.key);
+        const state = mode === 'on' ? t('勾选', 'On') : mode === 'off' ? t('未勾选', 'Off') : t('默认', 'Current');
+        const text = `${mode === 'on' ? '☑' : mode === 'off' ? '☐' : '▣'} ${t(scroll.zh, scroll.en)}：${state}`;
+        if (button.textContent !== text) button.textContent = text;
+        button.setAttribute('aria-checked', mode === 'default' ? 'mixed' : String(mode === 'on'));
+        button.title = t('点击切换：默认（当前状态）→勾选→未勾选。仅模拟收益，卷轴不计成本。', 'Cycle: current state → on → off. Profit simulation only; scrolls have no cost.');
+        button.style.color = mode === 'on' ? '#75e39a' : mode === 'off' ? '#c2c5ce' : '#ffd54f';
+      }
+      const summary = panel.querySelector('.mwi-profit2-scroll-day-profit');
+      if (summary) {
+        const hasMissing = hasMissingScrollResults;
+        const best = bestScrollSimulationResult;
+        const text = best ? `${t('最高日利', 'Best/day')} ${formatNumber(best.profitPerDay)}${hasMissing ? t('（部分待增益数据）', ' (some buffs unknown)') : ''}`
+          : hasMissing ? t('日利：待卷轴增益数据', 'Profit/day: awaiting scroll data') : t('日利：暂无方案', 'Profit/day: no actions');
+        if (summary.textContent !== text) summary.textContent = text;
+        summary.title = best ? best.actionNames : '';
+      }
+    }
+
+    function ProfitCaculation(action, marketJson, simulateScrolls = false) {
       const isProduction = action.inputItems?.length > 0;
       const actionHrid = action.hrid;
       const actionType = action.actionTypeHrid || action.type || (action.hrid ? `/action_types/${action.hrid.split('/')[2]}` : '');
@@ -3757,12 +3875,14 @@
         drinksConsumedHourAskPrice,
         communityBuff,
         achievementBuff,
-        personalBuff,
+        personalBuff: actualPersonalBuff,
         mooPassBuff,
         guildBuff,
         houseBuff,
         drinkConcentrationRate
       } = baseCtx;
+      const scrollSimulation = simulateScrolls ? applyScrollSimulation(actualPersonalBuff, actionType) : { buff: actualPersonalBuff, missing: [] };
+      const personalBuff = scrollSimulation.buff;
 
       // 等级碾压提高效率（人物等级不及最低要求等级时，按最低要求等级计算）
       const requiredLevel = action.levelRequirement?.level || 1;
@@ -4049,6 +4169,7 @@
       const profitPerDay = profitPerHour * 24;
       return {
         actionNames: getActionName(action.hrid),
+        scrollSimulationMissing: scrollSimulation.missing,
         actionHrid,
         skillHrid: action.levelRequirement?.skillHrid,
         // 新增：用于匹配经验条
@@ -4102,7 +4223,7 @@
       const producers = new Map();
       const results = new Map();
       for (const action of actions) {
-        results.set(action.hrid, ProfitCaculation(action, marketJson));
+        results.set(action.hrid, ProfitCaculation(action, marketJson, true));
         const primary = action.outputItems?.[0];
         if (!primary?.itemHrid || !(primary.count > 0)) continue;
         if (!producers.has(primary.itemHrid)) producers.set(primary.itemHrid, []);
@@ -4218,6 +4339,7 @@
         actionNames: chainSteps.map(step => step.actionNames).join(' → '),
         chainSteps,
         stepCount: chain.length,
+        scrollSimulationMissing: [...new Set(chain.flatMap(step => results.get(step.hrid).scrollSimulationMissing || []))],
         inputItems,
         materialInputItems,
         consumedDrinkItems,
@@ -4517,6 +4639,9 @@
       clearProfitCalculationCache();
       const actionTypes = Array.isArray(globals.profitSettings?.actionCategories) ? globals.profitSettings.actionCategories.filter(Boolean) : [];
       if (actionTypes.length === 0) {
+        actionResultStore = new Map();
+        bestScrollSimulationResult = null;
+        hasMissingScrollResults = false;
         return '<div class="p-3 text-center" style="color: #ffd54f; font-size: 0.9em;">📂 未开启任何动作分类，请在“收益设置”中勾选需要显示的分类</div>';
       }
       const displayMode = globals.profitSettings?.displayMode || 'profit';
@@ -4584,15 +4709,15 @@
               return !req || (skillLevelMap.get(req.skillHrid) || 0) >= (req.level || 1);
             });
             const iconId = action.targetItemHrid ? action.targetItemHrid.startsWith('/items/') ? action.targetItemHrid.slice(7) : action.targetItemHrid : action.hrid.replace(actionPrefix, '').split('#')[0].split('?')[0];
-            const result = entry.result || ProfitCaculation(action, marketJson);
+            const result = entry.result || ProfitCaculation(action, marketJson, true);
 
             // 炼金动作：隐藏利润为负（亏损）的动作
-            if (isAlchemyType && alchemyHideNegativeProfit && (result.profitPerHour < 0 || result.profitPerDay < 0)) {
+            if (isAlchemyType && !result.scrollSimulationMissing?.length && alchemyHideNegativeProfit && (result.profitPerHour < 0 || result.profitPerDay < 0)) {
               continue;
             }
 
             // 炼金动作：排除日利润低于设定阈值（默认 10M）的动作
-            if (isAlchemyType && alchemyMinProfitFilter && result.profitPerDay < alchemyMinProfitThreshold) {
+            if (isAlchemyType && !result.scrollSimulationMissing?.length && alchemyMinProfitFilter && result.profitPerDay < alchemyMinProfitThreshold) {
               continue;
             }
 
@@ -4601,8 +4726,11 @@
             const resultKey = `${actionType}|${action.hrid}${chainKey}`;
             nextResultStore.set(resultKey, result);
             const safeKey = escapeHtml(resultKey);
+            const scrollDataMissing = result.scrollSimulationMissing?.length > 0;
             let mainDisplayText = '';
-            if (displayMode === 'exp') {
+            if (scrollDataMissing) {
+              mainDisplayText = '—';
+            } else if (displayMode === 'exp') {
               const exp = result.expPerHour || 0;
               if (exp < 1000) {
                 mainDisplayText = Math.floor(exp).toString();
@@ -4620,10 +4748,10 @@
             const stepBadgeHtml = result.stepCount > 1 ? `<div class="mwi-profit2-brewing-step-badge" style="position: absolute; bottom: 2px; left: 2px; z-index: 3; ${BREWING_ACCENT_STYLE} font-size: 14px; line-height: 16px; font-weight: bold; pointer-events: none;">${result.stepCount}</div>` : '';
             const catalystIcon = result.catalystIcon || action.catalystIcon;
             const catalystBadgeHtml = catalystIcon ? `<div class="mwi-profit2-catalyst-badge" style="position: absolute; bottom: 2px; left: 2px; width: 16px; height: 16px; z-index: 3; pointer-events: none; filter: drop-shadow(0 0 2px rgba(0,0,0,0.85));"><svg class="Icon_icon__2LtL_" width="100%" height="100%" viewBox="0 0 32 32"><use href="${getSvg(catalystIcon)}"></use></svg></div>` : '';
-            const actionHtml = `<div class="Item_itemContainer__x7kH1" style="position: relative;"><div><div class="Item_item__2De2O Item_clickable__3viV6 MWIProfit2-item" style="${levelEngouth ? "" : "background-color: var(--color-midnight-800);"} ${taskBorderStyle}" data-mwi-profit2-key="${safeKey}"><div class="Item_iconContainer__5z7j4"><svg role="img" aria-label="${escapeHtml(result.actionNames)}" class="Icon_icon__2LtL_" width="100%" height="100%"><use href="${getSvg(iconId)}"></use></svg></div>${catalystBadgeHtml}${stepBadgeHtml}<div class="mwi-profit2-text" style="z-index: 2; position: absolute; top: 2px; left: 2px; text-align: left; color: ${textColor}; text-shadow: 1px 1px 2px black, 0 0 1em black;">${mainDisplayText}</div><div class="Item_count__1HVvv">${result.ProfitMargin.toFixed(0)}%</div></div></div></div>`;
+            const actionHtml = `<div class="Item_itemContainer__x7kH1" style="position: relative;"><div><div class="Item_item__2De2O Item_clickable__3viV6 MWIProfit2-item" style="${levelEngouth ? "" : "background-color: var(--color-midnight-800);"} ${taskBorderStyle}" data-mwi-profit2-key="${safeKey}"><div class="Item_iconContainer__5z7j4"><svg role="img" aria-label="${escapeHtml(result.actionNames)}" class="Icon_icon__2LtL_" width="100%" height="100%"><use href="${getSvg(iconId)}"></use></svg></div>${catalystBadgeHtml}${stepBadgeHtml}<div class="mwi-profit2-text" style="z-index: 2; position: absolute; top: 2px; left: 2px; text-align: left; color: ${textColor}; text-shadow: 1px 1px 2px black, 0 0 1em black;">${mainDisplayText}</div><div class="Item_count__1HVvv">${scrollDataMissing ? '—' : result.ProfitMargin.toFixed(0) + '%'}</div></div></div></div>`;
             actionsHtmlResult.push({
-              profitPerHour: result.profitPerHour,
-              expPerHour: result.expPerHour || 0,
+              profitPerHour: scrollDataMissing ? -Infinity : result.profitPerHour,
+              expPerHour: scrollDataMissing ? -Infinity : result.expPerHour || 0,
               actionHtml
             });
           }
@@ -4642,6 +4770,16 @@
 
         // 渲染全部成功后原子替换内存结果表
         actionResultStore = nextResultStore;
+        bestScrollSimulationResult = null;
+        hasMissingScrollResults = false;
+        for (const result of nextResultStore.values()) {
+          if (result.scrollSimulationMissing?.length) {
+            hasMissingScrollResults = true;
+            continue;
+          }
+          if (!Number.isFinite(result.profitPerDay)) continue;
+          if (!bestScrollSimulationResult || result.profitPerDay > bestScrollSimulationResult.profitPerDay) bestScrollSimulationResult = result;
+        }
       } finally {
         endValuationCache();
       }
@@ -4924,6 +5062,9 @@
       return val > 0 ? `+${formatted}%` : `${formatted}%`;
     }
     function formatTooltipContent(data) {
+      if (data.scrollSimulationMissing?.length) {
+        return `<div class="ItemTooltipText_name__2JAHA">${escapeHtml(data.actionNames)}</div><div>${t('尚未读取这些卷轴的生效数值：', 'Active effect values not yet observed: ')}${escapeHtml(data.scrollSimulationMissing.join('、'))}。${t('读取到已生效增益后可模拟勾选；也可先切回默认。', 'On becomes available after observing an active buff; use Current for now.')}</div>`;
+      }
       let totalInputAsk = 0,
         totalInputBid = 0;
       let totalInputMedianAsk = 0,
@@ -5216,6 +5357,13 @@
       const validCategories = ['milking', 'foraging', 'woodcutting', 'cheesesmithing', 'crafting', 'tailoring', 'cooking', 'brewing', 'alchemy', 'alchemy_coinify', 'alchemy_decompose', 'alchemy_transmute'];
       const validDataSources = ['Official', 'Mooket'];
 
+      const savedScrollModes = settings.scrollSimulationModes;
+      settings.scrollSimulationModes = {};
+      for (const scroll of SCROLL_SIMULATIONS) {
+        const mode = savedScrollModes?.[scroll.key];
+        settings.scrollSimulationModes[scroll.key] = ['on', 'off'].includes(mode) ? mode : 'default';
+      }
+
       // 验证 price modes
       if (!['ask', 'bid'].includes(settings.materialPriceMode)) {
         settings.materialPriceMode = 'ask';
@@ -5389,6 +5537,7 @@
         enableClickAction: true,
         enableTaskSpeed: true,
         enableSelfUseCost: false,
+        scrollSimulationModes: { gourmet: 'default', efficiency: 'default', action_speed: 'default' },
         alchemyCoinify: {
           ...defaultAlchemySubtype
         },
@@ -5497,6 +5646,8 @@
         globals.characterName = characterName;
       }
       if (isDifferent) {
+        // Do not learn the previous character's still-cached buffs under the new ID.
+        globals.initCharacterData_personalActionTypeBuffsMap = {};
         const charSettings = loadSettingsForCharacter(characterId);
         globals.profitSettings = charSettings;
       }
@@ -6289,6 +6440,7 @@
               enableClickAction: getProfit2ElementById('enableClickActionCheck')?.checked ?? true,
               enableTaskSpeed: getProfit2ElementById('enableTaskSpeedCheck')?.checked ?? true,
               enableSelfUseCost: getProfit2ElementById('enableSelfUseCostCheck')?.checked ?? false,
+              scrollSimulationModes: { ...globals.profitSettings.scrollSimulationModes },
               alchemyCoinify: getSubtypeSettingsFromDOM('alchemyCoinify'),
               alchemyDecompose: getSubtypeSettingsFromDOM('alchemyDecompose'),
               alchemyTransmute: getSubtypeSettingsFromDOM('alchemyTransmute'),
@@ -6702,6 +6854,7 @@
                     <span class="mwi-profit2-custom-prices-warning" style="color: red; font-size: 12px; margin-left: 6px; white-space: nowrap; ${Object.keys(globals.profitSettings?.customPrices || {}).length > 0 ? '' : 'display: none;'}">${t('自定义价格已开启', 'Custom Prices Enabled')}</span>
                 </div>
             </h1>
+                ${generateScrollSimulationControls()}
                 <div style="display: flex; align-items: center; justify-content: space-between; margin: 0 10px 8px; flex-wrap: wrap;">
                     <span class="mwi-profit2-market-stat-time" style="color: green; font-size: 0.8em; margin-bottom: 4px;">${t('数据更新于', 'Updated')}: ${formatDuration(Date.now() - (globals.freshnessMarketJson.time || (globals.freshnessMarketJson.timestamp ? globals.freshnessMarketJson.timestamp / 1000 : Date.now() / 1000)) * 1000)}</span>
                     <div id="mwi-profit2-tradingModeContainer" style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap;">
@@ -6826,6 +6979,20 @@
     }
     function setupClickActions() {
       document.addEventListener('click', e => {
+        const scrollButton = e.target.closest('[data-mwi-profit2-scroll]');
+        if (scrollButton?.closest('.mwi-profit2-content')) {
+          const key = scrollButton.dataset.mwiProfit2Scroll;
+          if (!SCROLL_SIMULATIONS.some(scroll => scroll.key === key)) return;
+          const modes = ['default', 'on', 'off'];
+          globals.profitSettings = {
+            ...globals.profitSettings,
+            scrollSimulationModes: {
+              ...globals.profitSettings.scrollSimulationModes,
+              [key]: modes[(modes.indexOf(getScrollMode(key)) + 1) % modes.length]
+            }
+          };
+          return;
+        }
         // 处理交易模式按钮点击 (包括label和radio)
         const tradingModeLabel = e.target.closest('.mwi-profit2-trading-mode-option');
         if (tradingModeLabel) {
@@ -7005,6 +7172,7 @@
             consumedMarketUpdate = true;
           }
         }
+        syncScrollSimulationControls(panel);
       });
 
       // 所有隐藏面板均已被标为 dirty="true"，可见面板已完成刷新，安全清除全局标记
@@ -7511,6 +7679,7 @@
       globals.processingMap = processingMap;
     };
     globals.subscribe((key, value) => {
+      if (key === 'initCharacterData_personalActionTypeBuffsMap') readScrollEffects();
       if (key === "initClientData_actionDetailMap" || key === "profitSettings") {
         rebuildProcessingMap();
       }
