@@ -2,8 +2,8 @@
 // @name         MWI 市场最优档与限价提示
 // @name:en      MWI Market Tier & Price Limit Highlighter
 // @namespace    local.codex.mwi.market-tier-highlighter
-// @version      20261201.0.10.10
-// @description  直接显示低于卖一一档的建议卖价及与买一的关系；新出售挂牌自动预填，保留市场档位和限价提示。
+// @version      20261202.0.10.11
+// @description  只读显示建议卖价、成交风险和数量价格分组配色，不自动填价或交易。
 // @match        https://www.milkywayidle.com/*
 // @match        https://test.milkywayidle.com/*
 // @match        https://www.milkywayidlecn.com/*
@@ -27,11 +27,9 @@
     const originalTitles = new WeakMap();
     let timer = null;
     let observer;
-    let pendingSale = null;
     let activeSalePanel = null;
     const MODAL_HINT_DELAY_MS = 300;
     let modalHint = null;
-    const saleNotices = new WeakMap();
 
     const style = document.createElement('style');
     style.id = `${PREFIX}-style`;
@@ -78,8 +76,8 @@
     const validPrice = value => Number.isSafeInteger(value) && value > 0;
     const hasClass = (element, name) => element.matches(selector(name));
 
-    // React is read-only. Prefilling uses the native DOM input/change/blur flow,
-    // never setState, private trading handlers, or automatic submission.
+    // React and native form values are read-only. This script only renders hints
+    // and styles; it never invokes game handlers or edits price/quantity inputs.
     function marketState(element) {
         const key = Object.getOwnPropertyNames(element).find(key =>
             key.startsWith('__reactFiber$') || key.startsWith('__reactInternalInstance$'));
@@ -401,11 +399,6 @@
         const level = selectedLevel(panel, source);
         const ask = topQuote('asks');
         const bid = topQuote('bids');
-        const item = panel.querySelector(selector('currentItem'));
-        const icon = item?.querySelector('use, img');
-        const identity = source?.book.itemHrid || icon?.getAttribute('href') || icon?.getAttribute('xlink:href') ||
-            icon?.getAttribute('src') || item?.getAttribute('title') || pageText(item);
-        const key = identity ? `${identity}:${level}` : null;
         let price = null;
         let previous = null;
         let reason = '';
@@ -422,9 +415,9 @@
                 const max = binPrice(bounds.max, level || 0);
                 if (min <= max) price = Math.min(max, Math.max(min, previous));
                 else { price = null; reason = tr('区间内没有可确认的价格档位', 'No confirmed price tier within this range'); }
-            } else reason = tr('未读取到成交区间：已算出低一档参考价，暂不自动填价', 'Tradable range unavailable: previous tier shown as reference; automatic prefill paused');
+            } else reason = tr('未读取到成交区间：以下为低一档参考价', 'Tradable range unavailable: previous tier shown as reference');
         }
-        return { panel, key, itemHrid: source?.book.itemHrid, level, ask, bid, bounds, price, previous, reason };
+        return { level, ask, bid, bounds, price, previous, reason };
     }
 
     function priceRelation(price, ask, bid, bounds) {
@@ -482,7 +475,7 @@
         };
         const min = source.book.priceBandMins?.[level];
         const max = source.book.priceBandMaxs?.[level];
-        return { ...context, level, key: `${source.book.itemHrid}:${level}`, ask: quote('asks'), bid: quote('bids'),
+        return { ...context, level, ask: quote('asks'), bid: quote('bids'),
             bounds: validPrice(min) && validPrice(max) && min <= max ? { min, max } : null,
             price: null, previous: null, reason: '' };
     }
@@ -524,7 +517,6 @@
         const heading = modal ? `${tr('卖价', 'Sell price')} ${label} · ${relation.brief || relation.text}` : quote ?
             `${tr('卖一', 'Lowest ask')} ${ask} → ${tr('建议卖价', 'Suggested sell price')} ${label} · ${relation.text}` :
             `${tr('卖一', 'Lowest ask')} ${ask} · ${relation.text}`;
-        const notice = saleNotices.get(context.panel);
         const detail = [
             `${tr('右一 / 买一', 'Highest bid')} ${bid}`,
             !modal && context.ask?.recovered ? `${tr('页面卖价', 'Displayed ask')} ${context.ask.text} = ${priceText(context.ask.value)}` : '',
@@ -535,9 +527,7 @@
                 `${tr('比卖一低', 'Below lowest ask by')} ${priceText(context.ask.value - context.price)}` : '',
             !modal && context.previous !== null && context.price !== context.previous ? tr('建议价已停在成交区间边界', 'Suggestion stops at the tradable boundary') : '',
             !modal ? context.reason : '',
-            notice?.key === context.key && (!modal || notice.price == null || notice.price === price) ? notice.text : '',
-            modal ? tr('可手动改价，确认出售仍由你操作', 'Edit freely; submit the listing yourself') :
-                context.price !== null && context.bounds ? tr('点击“新出售挂牌”后仅预填一次', 'Prefills once when you open New Sell Listing') : ''
+            tr('仅作价格参考', 'Price guidance only')
         ].filter(Boolean).join(' · ');
         if (element.dataset.tone !== relation.tone) element.dataset.tone = relation.tone;
         if (element.querySelector('strong').textContent !== heading) element.querySelector('strong').textContent = heading;
@@ -553,66 +543,6 @@
         const container = panel.querySelector(selector('newListingButtonsContainer'));
         return container && [...container.querySelectorAll('button, [role="button"], [class*="Button_button"]')]
             .find(button => /新出售|新卖出|新增出售|new\s*sell\s*listing/i.test(pageText(button)));
-    }
-
-    function finishSale(text, price = null) {
-        if (!pendingSale) return;
-        saleNotices.set(pendingSale.context.panel, { key: pendingSale.context.key, text, price });
-        pendingSale = null;
-        schedule();
-    }
-
-    function advanceSale() {
-        if (!pendingSale) return;
-        const { context } = pendingSale;
-        if (!context.panel.isConnected) { pendingSale = null; return; }
-        if (Date.now() > pendingSale.expires) {
-            finishSale(tr('未能确认原生调价控件，保留当前价格，请手动确认', 'Native price controls not confirmed; check the price manually'));
-            return;
-        }
-        const modal = saleModal();
-        if (!modal) return;
-        const source = marketState(modal);
-        if (source && (source.state.isSell !== true || source.state.isPostNewListing !== true || source.state.isInstantOrder === true ||
-            context.level !== null && Number(source.state.enhancementLevelInput) !== context.level ||
-            context.itemHrid && source.book.itemHrid !== context.itemHrid)) {
-            finishSale(tr('物品或挂牌类型已变化，未继续自动调价', 'Item or listing type changed; automatic adjustment stopped'));
-            return;
-        }
-        const controls = modal.querySelector(selector('priceInputs'));
-        if (!controls) return;
-        const buttons = [...controls.querySelectorAll('button, [role="button"], [class*="Button_button"]')];
-        if (pendingSale.stage === 'open') {
-            const best = modal.querySelector(selector('bestPrice'));
-            if (!best || exactNumber(pageText(best)) !== context.ask.value) {
-                finishSale(tr('卖一价已变或无法确认，请按最新盘口手动调整', 'Lowest ask changed or cannot be confirmed; review current prices'));
-                return;
-            }
-            pendingSale.stage = 'step';
-            best.click(); // Native UI only: sets the price, never posts an order.
-        } else if (pendingSale.stage === 'step') {
-            if (modalPrice(modal)?.value !== context.ask.value) return;
-            let button;
-            if (context.price === context.ask.value) {
-                pendingSale.stage = 'verify';
-                return;
-            } else if (context.price !== context.previous) {
-                const minimum = context.price > context.previous;
-                button = buttons.find(button => (minimum ? /最低|最小|下限|^min/i : /最高|最大|上限|^max/i).test(pageText(button)));
-            } else button = buttons.find(button => /^[-−–]$/.test(pageText(button)));
-            if (!button) {
-                finishSale(tr('未找到减一档/边界按钮，已保留卖一价，请手动调整', 'Tick/boundary control unavailable; lowest ask retained, please adjust manually'));
-                return;
-            }
-            pendingSale.stage = 'verify';
-            button.click();
-        } else {
-            const applied = modalPrice(modal);
-            if (!applied?.exact) return;
-            finishSale(applied.value === context.price ?
-                `${tr('已默认填入', 'Prefilled')} ${priceText(applied.value)}` :
-                `${tr('游戏采用价格', 'Game applied price')} ${priceText(applied.value)}${tr('，请手动确认', '; please review')}`, applied.value);
-        }
     }
 
     function update() {
@@ -637,10 +567,10 @@
                 const quote = context.price === null ? null : { value: context.price, exact: true };
                 const relation = preview(panel, container, context, quote, false, touchedPreviews);
                 mark(button, relation.tone, context.price === null ? context.reason :
-                    `${tr('默认建议卖价', 'Default suggested sell price')}: ${priceText(context.price)}\n${relation.text}`, touched);
+                    `${tr('建议卖价', 'Suggested sell price')}: ${priceText(context.price)}\n${relation.text}`, touched);
             }
             const modal = activeSalePanel === panel ? visibleModal : null;
-            if (modal && modalHint?.ready && pendingSale?.context.panel !== panel) {
+            if (modal && modalHint?.ready) {
                 const controls = modal.querySelector(selector('priceInputs'));
                 if (controls) {
                     const relation = preview(modal, controls, modalContext(context, modal), modalPrice(modal), true, touchedPreviews);
@@ -654,7 +584,6 @@
         document.querySelectorAll(`.${PREFIX}-sell-preview`).forEach(element => {
             if (!touchedPreviews.has(element)) element.remove();
         });
-        advanceSale();
     }
 
     function refresh() {
@@ -665,14 +594,12 @@
             update();
         } catch (error) {
             for (const button of marked) clearMark(button);
-            pendingSale = null;
             syncModalHint(null);
             document.querySelectorAll(`.${PREFIX}-badge, .${PREFIX}-legend, .${PREFIX}-sell-preview`).forEach(element => element.remove());
             console.warn('[MWI Market Tier] Unable to read the market layout:', error);
         } finally {
             observer.observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true,
                 attributeFilter: ['class', 'title', 'value'] });
-            if (pendingSale) schedule();
         }
     }
 
@@ -680,7 +607,7 @@
         if (timer === null) timer = window.setTimeout(refresh, 100);
     }
 
-    // Only the explicit New Sell Listing action arms a single default-price pass.
+    // Observe the user's native action only to attach a delayed read-only hint.
     document.addEventListener('click', event => {
         if (!event.isTrusted || !(event.target instanceof Element)) return;
         const panel = event.target.closest(selector('marketListings'));
@@ -690,21 +617,11 @@
             button.matches('[class*="Button_disabled"]')) return;
         activeSalePanel = panel;
         syncModalHint(null);
-        pendingSale = null;
-        const tables = [...panel.querySelectorAll('table')].map(table => ({ table, info: tableInfo(table) })).filter(entry => entry.info);
-        if (!tables.length) return;
-        const source = marketState(tables[0].table);
-        const context = saleContext(panel, tables, source, boundsFor(panel, source));
-        saleNotices.delete(panel);
-        if (context.key && context.price !== null && context.bounds) {
-            pendingSale = { context, stage: 'open', expires: Date.now() + 2500 };
-        }
         schedule();
     }, true);
 
     for (const type of ['pointerdown', 'keydown', 'input']) {
         document.addEventListener(type, event => {
-            if (event.isTrusted && pendingSale) finishSale(tr('已保留手动操作，不再自动改价', 'Manual input retained; automatic adjustment stopped'));
             if (event.target instanceof Element && event.target.closest(selector('modalContent'))) schedule();
         }, true);
     }
