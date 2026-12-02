@@ -2,7 +2,7 @@
 // @name         MWI 市场最优档与限价提示
 // @name:en      MWI Market Tier & Price Limit Highlighter
 // @namespace    local.codex.mwi.market-tier-highlighter
-// @version      20261202.0.10.16
+// @version      20261202.0.10.17
 // @description  只读显示买卖建议价、成交风险和数量价格分组配色，不自动填价或交易。
 // @match        https://www.milkywayidle.com/*
 // @match        https://test.milkywayidle.com/*
@@ -86,11 +86,13 @@
         .${PREFIX}-preview-bar .${PREFIX}-preview-heading strong { position: relative; min-width: 0; overflow-wrap: anywhere; }
         .${PREFIX}-summary-compact { display: none; }
         .${PREFIX}-preview-heading { display: flex; align-items: center; gap: 8px; }
+        .${PREFIX}-preview-heading strong { flex: 1 1 auto; min-width: 0; }
         .${PREFIX}-info-toggle {
             flex: 0 0 auto; width: 22px; height: 22px; padding: 0; border: 0;
             background: transparent; color: #cbd5e1; font: 18px/22px sans-serif;
-            cursor: pointer; border-radius: 50%;
+            cursor: pointer; border-radius: 50%; margin-inline-start: auto;
         }
+        .${PREFIX}-info-toggle[aria-expanded="true"] { transform: rotate(90deg); }
         .${PREFIX}-info-toggle:hover { color: #fff; background: #ffffff18; }
         .${PREFIX}-info-toggle:focus-visible { outline: 2px solid #93c5fd; outline-offset: 2px; }
         .${PREFIX}-info-body {
@@ -548,7 +550,7 @@
             const info = document.createElement('button');
             info.type = 'button';
             info.className = `${PREFIX}-info-toggle`;
-            info.textContent = 'ⓘ';
+            info.textContent = '>';
             info.setAttribute('aria-label', tr('价格详情', 'Price details'));
             info.setAttribute('aria-expanded', 'false');
             info.title = tr('点击查看详情', 'Click to show details');
