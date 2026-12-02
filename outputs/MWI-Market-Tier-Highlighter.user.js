@@ -2,7 +2,7 @@
 // @name         MWI 市场最优档与限价提示
 // @name:en      MWI Market Tier & Price Limit Highlighter
 // @namespace    local.codex.mwi.market-tier-highlighter
-// @version      20261202.0.10.17
+// @version      20261202.0.10.18
 // @description  只读显示买卖建议价、成交风险和数量价格分组配色，不自动填价或交易。
 // @match        https://www.milkywayidle.com/*
 // @match        https://test.milkywayidle.com/*
@@ -89,10 +89,12 @@
         .${PREFIX}-preview-heading strong { flex: 1 1 auto; min-width: 0; }
         .${PREFIX}-info-toggle {
             flex: 0 0 auto; width: 22px; height: 22px; padding: 0; border: 0;
-            background: transparent; color: #cbd5e1; font: 18px/22px sans-serif;
+            display: inline-flex; align-items: center; justify-content: center;
+            background: transparent; color: #cbd5e1;
             cursor: pointer; border-radius: 50%; margin-inline-start: auto;
         }
         .${PREFIX}-info-toggle[aria-expanded="true"] { transform: rotate(90deg); }
+        .${PREFIX}-info-toggle svg { display: block; width: 18px; height: 18px; pointer-events: none; }
         .${PREFIX}-info-toggle:hover { color: #fff; background: #ffffff18; }
         .${PREFIX}-info-toggle:focus-visible { outline: 2px solid #93c5fd; outline-offset: 2px; }
         .${PREFIX}-info-body {
@@ -550,7 +552,19 @@
             const info = document.createElement('button');
             info.type = 'button';
             info.className = `${PREFIX}-info-toggle`;
-            info.textContent = '>';
+            const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+            icon.setAttribute('viewBox', '0 0 24 24');
+            icon.setAttribute('aria-hidden', 'true');
+            icon.setAttribute('focusable', 'false');
+            icon.setAttribute('fill', 'none');
+            icon.setAttribute('stroke', 'currentColor');
+            icon.setAttribute('stroke-width', '2');
+            icon.setAttribute('stroke-linecap', 'round');
+            icon.setAttribute('stroke-linejoin', 'round');
+            const chevron = document.createElementNS('http://www.w3.org/2000/svg', 'polyline');
+            chevron.setAttribute('points', '9 5 16 12 9 19');
+            icon.appendChild(chevron);
+            info.appendChild(icon);
             info.setAttribute('aria-label', tr('价格详情', 'Price details'));
             info.setAttribute('aria-expanded', 'false');
             info.title = tr('点击查看详情', 'Click to show details');
