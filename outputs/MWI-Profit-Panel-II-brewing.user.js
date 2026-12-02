@@ -2,7 +2,7 @@
 // @name           MWI Profit Panel II - 收益2（多步冲泡）
 // @name:en        MWI Profit Panel II - Profit 2 (Multi-step Brewing)
 // @namespace      http://tampermonkey.net/mwi-profit-panel-2
-// @version        20261202.0.10.102
+// @version        20261202.0.10.103
 // @description    milkywayidle游戏利润插件，在右面板添加了根据当前市场数据计算出来的收益详情，掉落记录展示了掉落详情
 // @description:en The milkywayidle game profit plugin adds profit details calculated based on current market data to the right panel, and the drop log displays drop details.
 // @author       MengLan、Q7
@@ -3740,11 +3740,19 @@
     function generateScrollSimulationControls() {
       return `<div class="mwi-profit2-scroll-controls" style="display:flex; align-items:center; flex-wrap:wrap; gap:6px; margin:0 10px 8px; font-size:12px;">
         ${SCROLL_SIMULATIONS.map(scroll => `<button type="button" role="checkbox" aria-checked="mixed" data-mwi-profit2-scroll="${scroll.key}" style="background:#22283a; color:#ffd54f; border:1px solid #6b7280; border-radius:4px; padding:3px 6px; cursor:pointer;"></button>`).join('')}
+        <label style="display:inline-flex; align-items:center; gap:4px; color:#ffd54f; cursor:pointer;" title="${t('对在任务列表的动作计算任务速度加成', 'Calculate task speed for actions in task list')}">
+          <input type="checkbox" data-mwi-profit2-task-speed ${globals.profitSettings?.enableTaskSpeed !== false ? 'checked' : ''} style="accent-color:#e67e22; margin:0;">
+          <span>${t('任务速度加成', 'Task Speed Bonus')}</span>
+        </label>
         <span class="mwi-profit2-scroll-notice" style="color:#ffd54f;"></span>
       </div>`;
     }
 
     function syncScrollSimulationControls(panel) {
+      const taskSpeedEnabled = globals.profitSettings?.enableTaskSpeed !== false;
+      panel.querySelectorAll('input[data-mwi-profit2-task-speed]').forEach(input => {
+        if (input.checked !== taskSpeedEnabled) input.checked = taskSpeedEnabled;
+      });
       for (const scroll of SCROLL_SIMULATIONS) {
         const button = panel.querySelector(`[data-mwi-profit2-scroll="${scroll.key}"]`);
         if (!button) continue;
@@ -6970,6 +6978,14 @@
       });
     }
     function setupClickActions() {
+      document.addEventListener('change', e => {
+        const input = e.target;
+        if (!input.matches?.('input[data-mwi-profit2-task-speed]') || !input.closest('.mwi-profit2-content')) return;
+        const enabled = input.checked;
+        const settingsInput = getProfit2ElementById('enableTaskSpeedCheck');
+        if (settingsInput) settingsInput.checked = enabled;
+        globals.profitSettings = { ...globals.profitSettings, enableTaskSpeed: enabled };
+      });
       document.addEventListener('click', e => {
         const scrollButton = e.target.closest('[data-mwi-profit2-scroll]');
         if (scrollButton?.closest('.mwi-profit2-content')) {
