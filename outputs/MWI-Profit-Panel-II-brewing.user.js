@@ -2,7 +2,7 @@
 // @name           MWI Profit Panel II - 收益2（多步冲泡）
 // @name:en        MWI Profit Panel II - Profit 2 (Multi-step Brewing)
 // @namespace      http://tampermonkey.net/mwi-profit-panel-2
-// @version        20261202.0.10.101
+// @version        20261202.0.10.102
 // @description    milkywayidle游戏利润插件，在右面板添加了根据当前市场数据计算出来的收益详情，掉落记录展示了掉落详情
 // @description:en The milkywayidle game profit plugin adds profit details calculated based on current market data to the right panel, and the drop log displays drop details.
 // @author       MengLan、Q7
@@ -90,6 +90,7 @@
           initClientData_itemDetailMap: {},
           initClientData_actionDetailMap: {},
           initClientData_openableLootDropMap: {},
+          initClientData_personalBuffTypeDetailMap: {},
           levelExperienceTable: null,
           initCharacterData_characterSkills: [],
           initCharacterData_actionTypeDrinkSlotsMap: {},
@@ -3647,7 +3648,6 @@
     let scrollEffectMemory = {};
     let observedScrollSource = null;
     let observedScrollEffects = null;
-    let bestScrollSimulationResult = null;
     let hasMissingScrollResults = false;
 
     function getScrollMode(key) {
@@ -3655,7 +3655,16 @@
       return ['on', 'off'].includes(mode) ? mode : 'default';
     }
 
+    // Same item → scroll type → buff definition lookup as the native tooltip.
+    function getScrollDefinition(scroll) {
+      const item = globals.initClientData_itemDetailMap?.[`/items/seal_of_${scroll.key}`];
+      const typeHrid = item?.scrollDetail?.personalBuffTypeHrid;
+      return globals.initClientData_personalBuffTypeDetailMap?.[typeHrid] || null;
+    }
+
     function scrollAppliesToAction(scroll, actionType) {
+      const definition = getScrollDefinition(scroll);
+      if (definition?.usableInActionTypeMap) return !!definition.usableInActionTypeMap[actionType];
       if (scroll.key === 'gourmet') return ['/action_types/cooking', '/action_types/brewing'].includes(actionType);
       return ['/action_types/milking', '/action_types/foraging', '/action_types/woodcutting',
         '/action_types/cheesesmithing', '/action_types/crafting', '/action_types/tailoring',
@@ -3716,7 +3725,9 @@
         if (mode === 'default' || !scrollAppliesToAction(scroll, actionType)) continue;
         const current = active[scroll.key] || 0;
         const remembered = scrollEffectMemory[scroll.key]?.[actionType];
-        const target = mode === 'off' ? 0 : current > 0 ? current : remembered;
+        const definition = getScrollDefinition(scroll);
+        const definedValue = definition?.buff ? Buff.fromBuffs([definition.buff])[scroll.field] : 0;
+        const target = mode === 'off' ? 0 : definedValue > 0 ? definedValue : current > 0 ? current : remembered;
         if (mode === 'on' && !(Number.isFinite(target) && target > 0)) {
           missing.push(t(scroll.zh, scroll.en));
           continue;
@@ -3729,7 +3740,7 @@
     function generateScrollSimulationControls() {
       return `<div class="mwi-profit2-scroll-controls" style="display:flex; align-items:center; flex-wrap:wrap; gap:6px; margin:0 10px 8px; font-size:12px;">
         ${SCROLL_SIMULATIONS.map(scroll => `<button type="button" role="checkbox" aria-checked="mixed" data-mwi-profit2-scroll="${scroll.key}" style="background:#22283a; color:#ffd54f; border:1px solid #6b7280; border-radius:4px; padding:3px 6px; cursor:pointer;"></button>`).join('')}
-        <span class="mwi-profit2-scroll-day-profit" style="color:#ffeb3b;"></span>
+        <span class="mwi-profit2-scroll-notice" style="color:#ffd54f;"></span>
       </div>`;
     }
 
@@ -3745,14 +3756,10 @@
         button.title = t('点击切换：默认（当前状态）→勾选→未勾选。仅模拟收益，卷轴不计成本。', 'Cycle: current state → on → off. Profit simulation only; scrolls have no cost.');
         button.style.color = mode === 'on' ? '#75e39a' : mode === 'off' ? '#c2c5ce' : '#ffd54f';
       }
-      const summary = panel.querySelector('.mwi-profit2-scroll-day-profit');
-      if (summary) {
-        const hasMissing = hasMissingScrollResults;
-        const best = bestScrollSimulationResult;
-        const text = best ? `${t('最高日利', 'Best/day')} ${formatNumber(best.profitPerDay)}${hasMissing ? t('（部分待增益数据）', ' (some buffs unknown)') : ''}`
-          : hasMissing ? t('日利：待卷轴增益数据', 'Profit/day: awaiting scroll data') : t('日利：暂无方案', 'Profit/day: no actions');
-        if (summary.textContent !== text) summary.textContent = text;
-        summary.title = best ? best.actionNames : '';
+      const notice = panel.querySelector('.mwi-profit2-scroll-notice');
+      if (notice) {
+        const text = hasMissingScrollResults ? t('部分卷轴数据未就绪，暂按当前状态', 'Some scroll data unavailable; using current state') : '';
+        if (notice.textContent !== text) notice.textContent = text;
       }
     }
 
@@ -4640,7 +4647,6 @@
       const actionTypes = Array.isArray(globals.profitSettings?.actionCategories) ? globals.profitSettings.actionCategories.filter(Boolean) : [];
       if (actionTypes.length === 0) {
         actionResultStore = new Map();
-        bestScrollSimulationResult = null;
         hasMissingScrollResults = false;
         return '<div class="p-3 text-center" style="color: #ffd54f; font-size: 0.9em;">📂 未开启任何动作分类，请在“收益设置”中勾选需要显示的分类</div>';
       }
@@ -4712,12 +4718,12 @@
             const result = entry.result || ProfitCaculation(action, marketJson, true);
 
             // 炼金动作：隐藏利润为负（亏损）的动作
-            if (isAlchemyType && !result.scrollSimulationMissing?.length && alchemyHideNegativeProfit && (result.profitPerHour < 0 || result.profitPerDay < 0)) {
+            if (isAlchemyType && alchemyHideNegativeProfit && (result.profitPerHour < 0 || result.profitPerDay < 0)) {
               continue;
             }
 
             // 炼金动作：排除日利润低于设定阈值（默认 10M）的动作
-            if (isAlchemyType && !result.scrollSimulationMissing?.length && alchemyMinProfitFilter && result.profitPerDay < alchemyMinProfitThreshold) {
+            if (isAlchemyType && alchemyMinProfitFilter && result.profitPerDay < alchemyMinProfitThreshold) {
               continue;
             }
 
@@ -4726,11 +4732,8 @@
             const resultKey = `${actionType}|${action.hrid}${chainKey}`;
             nextResultStore.set(resultKey, result);
             const safeKey = escapeHtml(resultKey);
-            const scrollDataMissing = result.scrollSimulationMissing?.length > 0;
             let mainDisplayText = '';
-            if (scrollDataMissing) {
-              mainDisplayText = '—';
-            } else if (displayMode === 'exp') {
+            if (displayMode === 'exp') {
               const exp = result.expPerHour || 0;
               if (exp < 1000) {
                 mainDisplayText = Math.floor(exp).toString();
@@ -4748,10 +4751,10 @@
             const stepBadgeHtml = result.stepCount > 1 ? `<div class="mwi-profit2-brewing-step-badge" style="position: absolute; bottom: 2px; left: 2px; z-index: 3; ${BREWING_ACCENT_STYLE} font-size: 14px; line-height: 16px; font-weight: bold; pointer-events: none;">${result.stepCount}</div>` : '';
             const catalystIcon = result.catalystIcon || action.catalystIcon;
             const catalystBadgeHtml = catalystIcon ? `<div class="mwi-profit2-catalyst-badge" style="position: absolute; bottom: 2px; left: 2px; width: 16px; height: 16px; z-index: 3; pointer-events: none; filter: drop-shadow(0 0 2px rgba(0,0,0,0.85));"><svg class="Icon_icon__2LtL_" width="100%" height="100%" viewBox="0 0 32 32"><use href="${getSvg(catalystIcon)}"></use></svg></div>` : '';
-            const actionHtml = `<div class="Item_itemContainer__x7kH1" style="position: relative;"><div><div class="Item_item__2De2O Item_clickable__3viV6 MWIProfit2-item" style="${levelEngouth ? "" : "background-color: var(--color-midnight-800);"} ${taskBorderStyle}" data-mwi-profit2-key="${safeKey}"><div class="Item_iconContainer__5z7j4"><svg role="img" aria-label="${escapeHtml(result.actionNames)}" class="Icon_icon__2LtL_" width="100%" height="100%"><use href="${getSvg(iconId)}"></use></svg></div>${catalystBadgeHtml}${stepBadgeHtml}<div class="mwi-profit2-text" style="z-index: 2; position: absolute; top: 2px; left: 2px; text-align: left; color: ${textColor}; text-shadow: 1px 1px 2px black, 0 0 1em black;">${mainDisplayText}</div><div class="Item_count__1HVvv">${scrollDataMissing ? '—' : result.ProfitMargin.toFixed(0) + '%'}</div></div></div></div>`;
+            const actionHtml = `<div class="Item_itemContainer__x7kH1" style="position: relative;"><div><div class="Item_item__2De2O Item_clickable__3viV6 MWIProfit2-item" style="${levelEngouth ? "" : "background-color: var(--color-midnight-800);"} ${taskBorderStyle}" data-mwi-profit2-key="${safeKey}"><div class="Item_iconContainer__5z7j4"><svg role="img" aria-label="${escapeHtml(result.actionNames)}" class="Icon_icon__2LtL_" width="100%" height="100%"><use href="${getSvg(iconId)}"></use></svg></div>${catalystBadgeHtml}${stepBadgeHtml}<div class="mwi-profit2-text" style="z-index: 2; position: absolute; top: 2px; left: 2px; text-align: left; color: ${textColor}; text-shadow: 1px 1px 2px black, 0 0 1em black;">${mainDisplayText}</div><div class="Item_count__1HVvv">${result.ProfitMargin.toFixed(0)}%</div></div></div></div>`;
             actionsHtmlResult.push({
-              profitPerHour: scrollDataMissing ? -Infinity : result.profitPerHour,
-              expPerHour: scrollDataMissing ? -Infinity : result.expPerHour || 0,
+              profitPerHour: result.profitPerHour,
+              expPerHour: result.expPerHour || 0,
               actionHtml
             });
           }
@@ -4770,16 +4773,7 @@
 
         // 渲染全部成功后原子替换内存结果表
         actionResultStore = nextResultStore;
-        bestScrollSimulationResult = null;
-        hasMissingScrollResults = false;
-        for (const result of nextResultStore.values()) {
-          if (result.scrollSimulationMissing?.length) {
-            hasMissingScrollResults = true;
-            continue;
-          }
-          if (!Number.isFinite(result.profitPerDay)) continue;
-          if (!bestScrollSimulationResult || result.profitPerDay > bestScrollSimulationResult.profitPerDay) bestScrollSimulationResult = result;
-        }
+        hasMissingScrollResults = [...nextResultStore.values()].some(result => result.scrollSimulationMissing?.length);
       } finally {
         endValuationCache();
       }
@@ -5062,9 +5056,6 @@
       return val > 0 ? `+${formatted}%` : `${formatted}%`;
     }
     function formatTooltipContent(data) {
-      if (data.scrollSimulationMissing?.length) {
-        return `<div class="ItemTooltipText_name__2JAHA">${escapeHtml(data.actionNames)}</div><div>${t('尚未读取这些卷轴的生效数值：', 'Active effect values not yet observed: ')}${escapeHtml(data.scrollSimulationMissing.join('、'))}。${t('读取到已生效增益后可模拟勾选；也可先切回默认。', 'On becomes available after observing an active buff; use Current for now.')}</div>`;
-      }
       let totalInputAsk = 0,
         totalInputBid = 0;
       let totalInputMedianAsk = 0,
@@ -5133,6 +5124,7 @@
     ` : '';
       const content = `
         <div class="ItemTooltipText_name__2JAHA"><span>${data.actionNames}</span></div>
+            ${data.scrollSimulationMissing?.length ? `<div style="color:#804600;">${t('卷轴数据未就绪，以下卷轴暂按当前状态计算：', 'Scroll data unavailable; using current state for: ')}${escapeHtml(data.scrollSimulationMissing.join('、'))}</div>` : ''}
             
             ${estimateHtml}
 
@@ -7537,6 +7529,8 @@
             globals.initClientData_actionDetailMap = obj.actionDetailMap;
             globals.initClientData_itemDetailMap = obj.itemDetailMap;
             globals.initClientData_openableLootDropMap = obj.openableLootDropMap;
+            globals.initClientData_personalBuffTypeDetailMap = obj.personalBuffTypeDetailMap || {};
+            debounceRefreshProfitPanel();
             globals.levelExperienceTable = obj.levelExperienceTable;
           } else if (obj.type === "market_item_order_books_updated") {
             globals.hasMarketItemUpdate = true;
@@ -7680,6 +7674,10 @@
     };
     globals.subscribe((key, value) => {
       if (key === 'initCharacterData_personalActionTypeBuffsMap') readScrollEffects();
+      if (key === 'initClientData_personalBuffTypeDetailMap' || key === 'initClientData_itemDetailMap') {
+        observedScrollSource = null;
+        observedScrollEffects = null;
+      }
       if (key === "initClientData_actionDetailMap" || key === "profitSettings") {
         rebuildProcessingMap();
       }
@@ -7720,6 +7718,7 @@
       globals.initClientData_actionDetailMap = obj.actionDetailMap;
       globals.initClientData_itemDetailMap = obj.itemDetailMap;
       globals.initClientData_openableLootDropMap = obj.openableLootDropMap;
+      globals.initClientData_personalBuffTypeDetailMap = obj.personalBuffTypeDetailMap || {};
       globals.levelExperienceTable = obj.levelExperienceTable;
     }
     hookWS();
