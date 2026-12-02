@@ -2,7 +2,7 @@
 // @name         MWI 市场最优档与限价提示
 // @name:en      MWI Market Tier & Price Limit Highlighter
 // @namespace    local.codex.mwi.market-tier-highlighter
-// @version      20261202.0.10.11
+// @version      20261202.0.10.12
 // @description  只读显示建议卖价、成交风险和数量价格分组配色，不自动填价或交易。
 // @match        https://www.milkywayidle.com/*
 // @match        https://test.milkywayidle.com/*
@@ -28,8 +28,6 @@
     let timer = null;
     let observer;
     let activeSalePanel = null;
-    const MODAL_HINT_DELAY_MS = 300;
-    let modalHint = null;
 
     const style = document.createElement('style');
     style.id = `${PREFIX}-style`;
@@ -480,21 +478,6 @@
             price: null, previous: null, reason: '' };
     }
 
-    function syncModalHint(modal) {
-        if (modalHint?.modal === modal) return;
-        if (modalHint?.timer !== null && modalHint?.timer !== undefined) window.clearTimeout(modalHint.timer);
-        modalHint = null;
-        if (!modal) return;
-        const state = { modal, ready: false, timer: null };
-        modalHint = state;
-        state.timer = window.setTimeout(() => {
-            state.timer = null;
-            if (modalHint !== state || !modal.isConnected) return;
-            state.ready = true;
-            schedule();
-        }, MODAL_HINT_DELAY_MS);
-    }
-
     function preview(host, placement, context, quote, modal, touchedPreviews) {
         const location = modal ? 'modal' : 'market';
         let element = host.querySelector(`.${PREFIX}-sell-preview[data-location="${location}"]`);
@@ -549,7 +532,6 @@
         const touched = new Set();
         const touchedPreviews = new Set();
         const visibleModal = activeSalePanel?.isConnected ? saleModal() : null;
-        syncModalHint(visibleModal);
         document.querySelectorAll(selector('marketListings')).forEach(panel => {
             const tables = [...panel.querySelectorAll('table')].map(table => ({ table, info: tableInfo(table) }))
                 .filter(entry => entry.info);
@@ -570,7 +552,7 @@
                     `${tr('建议卖价', 'Suggested sell price')}: ${priceText(context.price)}\n${relation.text}`, touched);
             }
             const modal = activeSalePanel === panel ? visibleModal : null;
-            if (modal && modalHint?.ready) {
+            if (modal) {
                 const controls = modal.querySelector(selector('priceInputs'));
                 if (controls) {
                     const relation = preview(modal, controls, modalContext(context, modal), modalPrice(modal), true, touchedPreviews);
@@ -594,7 +576,6 @@
             update();
         } catch (error) {
             for (const button of marked) clearMark(button);
-            syncModalHint(null);
             document.querySelectorAll(`.${PREFIX}-badge, .${PREFIX}-legend, .${PREFIX}-sell-preview`).forEach(element => element.remove());
             console.warn('[MWI Market Tier] Unable to read the market layout:', error);
         } finally {
@@ -607,7 +588,7 @@
         if (timer === null) timer = window.setTimeout(refresh, 100);
     }
 
-    // Observe the user's native action only to attach a delayed read-only hint.
+    // Observe the user's native action only to attach a read-only hint.
     document.addEventListener('click', event => {
         if (!event.isTrusted || !(event.target instanceof Element)) return;
         const panel = event.target.closest(selector('marketListings'));
@@ -616,7 +597,6 @@
         if (!button?.contains(event.target) || button.disabled || button.getAttribute('aria-disabled') === 'true' ||
             button.matches('[class*="Button_disabled"]')) return;
         activeSalePanel = panel;
-        syncModalHint(null);
         schedule();
     }, true);
 
