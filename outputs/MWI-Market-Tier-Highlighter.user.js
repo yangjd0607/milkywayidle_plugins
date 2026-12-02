@@ -2,7 +2,7 @@
 // @name         MWI 市场最优档与限价提示
 // @name:en      MWI Market Tier & Price Limit Highlighter
 // @namespace    local.codex.mwi.market-tier-highlighter
-// @version      20261202.0.10.15
+// @version      20261202.0.10.16
 // @description  只读显示买卖建议价、成交风险和数量价格分组配色，不自动填价或交易。
 // @match        https://www.milkywayidle.com/*
 // @match        https://test.milkywayidle.com/*
@@ -36,6 +36,19 @@
     let activeListing = null;
     let previewDetailId = 0;
 
+    const compactBarStyle = `
+        .${PREFIX}-preview-bar { gap: 6px; }
+        .${PREFIX}-preview-bar > .${PREFIX}-sell-preview { padding: 5px 6px; }
+        .${PREFIX}-preview-bar .${PREFIX}-preview-heading { gap: 3px; }
+        .${PREFIX}-preview-bar strong { font-size: 12px; }
+        .${PREFIX}-preview-bar .${PREFIX}-summary-full {
+            position: absolute; width: 1px; height: 1px; overflow: hidden;
+            clip-path: inset(50%); white-space: nowrap;
+        }
+        .${PREFIX}-preview-bar .${PREFIX}-summary-compact { display: inline; white-space: nowrap; }
+        .${PREFIX}-preview-bar .${PREFIX}-info-toggle { width: 28px; height: 28px; line-height: 28px; }
+    `;
+
     const style = document.createElement('style');
     style.id = `${PREFIX}-style`;
     style.textContent = `
@@ -63,6 +76,15 @@
         .${PREFIX}-sell-preview strong { color: #86efac; font-size: 14px; }
         .${PREFIX}-sell-preview[data-tone="other"] strong { color: #fda4af; }
         .${PREFIX}-sell-preview[data-tone="limit"] strong { color: #fcd34d; }
+        .${PREFIX}-preview-bar {
+            display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start;
+            gap: 8px; margin: 8px 0; width: 100%; min-width: 0; max-width: 100%; box-sizing: border-box;
+            container-type: inline-size; container-name: ${PREFIX}-bar;
+        }
+        .${PREFIX}-preview-bar > .${PREFIX}-sell-preview { margin: 0; padding: 6px 8px; min-width: 0; box-sizing: border-box; }
+        .${PREFIX}-preview-bar > .${PREFIX}-sell-preview:only-child { grid-column: 1 / -1; }
+        .${PREFIX}-preview-bar .${PREFIX}-preview-heading strong { position: relative; min-width: 0; overflow-wrap: anywhere; }
+        .${PREFIX}-summary-compact { display: none; }
         .${PREFIX}-preview-heading { display: flex; align-items: center; gap: 8px; }
         .${PREFIX}-info-toggle {
             flex: 0 0 auto; width: 22px; height: 22px; padding: 0; border: 0;
@@ -83,6 +105,8 @@
         }
         [data-mwi-market-tier="quantity-best"] { font-weight: 700; }
         [data-mwi-market-tier^="quantity"] :is(span, b, strong) { color: inherit !important; }
+        @container ${PREFIX}-bar (max-width: 640px) { ${compactBarStyle} }
+        @media (max-width: 640px) { ${compactBarStyle} }
     `;
     document.head.appendChild(style);
 
@@ -539,9 +563,18 @@
                 info.setAttribute('aria-expanded', String(!body.hidden));
                 info.title = body.hidden ? tr('点击查看详情', 'Click to show details') : tr('点击收起详情', 'Click to hide details');
             });
-            main.append(document.createElement('strong'), info);
+            const summary = document.createElement('strong');
+            const full = document.createElement('span');
+            full.className = `${PREFIX}-summary-full`;
+            const compact = document.createElement('span');
+            compact.className = `${PREFIX}-summary-compact`;
+            compact.setAttribute('aria-hidden', 'true');
+            summary.append(full, compact);
+            main.append(summary, info);
             element.append(main, body);
-            placement.before(element);
+            if (placement) placement.before(element);
+            else if (isSell) host.prepend(element);
+            else host.appendChild(element);
         }
         const price = quote?.exact ? quote.value : null;
         const relation = !modal && !quote ? { tone: 'limit', brief: tr('暂无法计算', 'Unavailable'), text: context.reason || tr('未读取到卖一数值', 'Lowest ask number not readable') } :
@@ -553,7 +586,10 @@
             (isSell ? tr('建议卖价', 'Suggested sell price') : tr('建议买价', 'Suggested buy price'));
         const base = isSell ? context.ask : context.bid;
         const heading = `${labelName} ${label} · ${relation.brief || relation.text}`;
+        const compactPrice = quote?.exact && quote.value >= 100000 ? nativePriceFormat(quote.value).label : label;
+        const compactHeading = `${isSell ? tr('卖', 'Sell') : tr('买', 'Buy')} ${compactPrice}`;
         const detail = [
+            `${labelName} ${label}`,
             relation.text,
             `${tr('左一 / 卖一', 'Lowest ask')} ${ask}`,
             `${tr('右一 / 买一', 'Highest bid')} ${bid}`,
@@ -568,7 +604,10 @@
             tr('仅作价格参考', 'Price guidance only')
         ].filter(Boolean).join('\n');
         if (element.dataset.tone !== relation.tone) element.dataset.tone = relation.tone;
-        if (element.querySelector('strong').textContent !== heading) element.querySelector('strong').textContent = heading;
+        const full = element.querySelector(`.${PREFIX}-summary-full`);
+        const compact = element.querySelector(`.${PREFIX}-summary-compact`);
+        if (full.textContent !== heading) full.textContent = heading;
+        if (compact.textContent !== compactHeading) compact.textContent = compactHeading;
         const body = element.querySelector(`.${PREFIX}-info-body`);
         if (body.textContent !== detail) body.textContent = detail;
         touchedPreviews.add(element);
@@ -597,13 +636,21 @@
             });
             const container = panel.querySelector(selector('orderBooksContainer')) || tables[0].table.parentElement;
             if (!container) return;
+            let bar = panel.querySelector(`.${PREFIX}-preview-bar`);
+            if (!bar) {
+                bar = document.createElement('div');
+                bar.className = `${PREFIX}-preview-bar`;
+                bar.setAttribute('role', 'group');
+                bar.setAttribute('aria-label', tr('买卖价格参考', 'Sell and buy price guidance'));
+                container.before(bar);
+            }
             const context = marketContext(panel, tables, source, bounds);
             for (const isSell of [true, false]) {
                 const button = newListingButton(panel, isSell);
                 if (!button) continue;
                 const advice = adviceContext(context, isSell);
                 const quote = advice.price === null ? null : { value: advice.price, exact: true };
-                const relation = preview(panel, container, advice, quote, false, touchedPreviews, isSell);
+                const relation = preview(bar, null, advice, quote, false, touchedPreviews, isSell);
                 mark(button, relation.tone, advice.price === null ? advice.reason :
                     `${isSell ? tr('建议卖价', 'Suggested sell price') : tr('建议买价', 'Suggested buy price')}: ${priceText(advice.price)}\n${relation.text}`, touched);
             }
@@ -622,6 +669,9 @@
         document.querySelectorAll(`.${PREFIX}-sell-preview`).forEach(element => {
             if (!touchedPreviews.has(element)) element.remove();
         });
+        document.querySelectorAll(`.${PREFIX}-preview-bar`).forEach(bar => {
+            if (!bar.querySelector(`.${PREFIX}-sell-preview`)) bar.remove();
+        });
     }
 
     function refresh() {
@@ -632,7 +682,7 @@
             update();
         } catch (error) {
             for (const button of marked) clearMark(button);
-            document.querySelectorAll(`.${PREFIX}-badge, .${PREFIX}-legend, .${PREFIX}-sell-preview`).forEach(element => element.remove());
+            document.querySelectorAll(`.${PREFIX}-badge, .${PREFIX}-legend, .${PREFIX}-sell-preview, .${PREFIX}-preview-bar`).forEach(element => element.remove());
             console.warn('[MWI Market Tier] Unable to read the market layout:', error);
         } finally {
             observer.observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true,
