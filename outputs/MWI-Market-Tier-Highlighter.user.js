@@ -2,7 +2,7 @@
 // @name         MWI 市场最优档与限价提示
 // @name:en      MWI Market Tier & Price Limit Highlighter
 // @namespace    local.codex.mwi.market-tier-highlighter
-// @version      20261202.0.10.12
+// @version      20261202.0.10.13
 // @description  只读显示建议卖价、成交风险和数量价格分组配色，不自动填价或交易。
 // @match        https://www.milkywayidle.com/*
 // @match        https://test.milkywayidle.com/*
@@ -21,6 +21,12 @@
 
     const PREFIX = 'mwi-market-tier';
     const QUANTITY_COLOR_PROPERTY = '--mwi-market-tier-quantity-color';
+    const QUANTITY_GROUP_COLORS = [
+        '#86efac', '#93c5fd', '#fcd34d', '#c4b5fd',
+        '#fda4af', '#67e8f9', '#fdba74', '#f9a8d4',
+        '#60a5fa', '#fb923c', '#a78bfa', '#f472b6',
+        '#22d3ee', '#facc15', '#fb7185', '#d9f99d'
+    ];
     if (document.getElementById(`${PREFIX}-style`)) return;
     const selector = name => `[class*="MarketplacePanel_${name}__"]`;
     const marked = new Set();
@@ -302,7 +308,7 @@
         const ranked = [...groups.entries()].sort((a, b) => side === 'asks' ?
             a[1].quote.value - b[1].quote.value : b[1].quote.value - a[1].quote.value);
         const bestKnown = quotes.every(quote => quote?.exact) || groupKey(quotes[0]) === ranked[0]?.[0];
-        const palette = ['#86efac', '#93c5fd', '#fcd34d', '#c4b5fd', '#fda4af', '#67e8f9', '#fdba74', '#f9a8d4'];
+        const palette = QUANTITY_GROUP_COLORS;
         ranked.forEach(([, group], index) => {
             group.rank = index;
             group.best = index === 0 && bestKnown && !group.outside;
