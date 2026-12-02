@@ -36,3 +36,4 @@
 - 先运行受影响脚本的 `node --check`，无具体失败信号即停止。只有用户明确要求、规则强制要求或具体失败时才增加必要测试；扩大测试前先说明范围并等用户决定。
 - 不将语法通过描述为完整运行验证。目前均未完成全部登录后游戏验证。最小手动确认收益2：两个收益 tab 与设置互不影响、茶叶箱无多步、升级链有黄色2/3、任务只增益对应步骤。无需启动动作或交易。
 - 发布仅提交相关文件、保留远端已有内容，不强推。订阅从 `master` 固定 Raw 地址读取版本；发布后应报告是否推送成功及可用订阅链接。
+- 用户要求以后每次更新同时交付 GitHub 原地址、jsDelivr 镜像和 Fastly 备用镜像，并读取对应地址确认实际版本及可访问性。镜像模板分别为 `https://cdn.jsdelivr.net/gh/yangjd0607/milkywayidle_plugins@master/outputs/脚本文件名.user.js` 和 `https://fastly.jsdelivr.net/gh/yangjd0607/milkywayidle_plugins@master/outputs/脚本文件名.user.js`。CDN 可能缓存旧版，未同步必须如实说明；镜像安装文件仍保留自身的 GitHub Raw 自动更新地址，用户另行要求后才改更新来源。

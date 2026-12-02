@@ -24,6 +24,8 @@
 
 **[点击安装 / 订阅自动更新](https://raw.githubusercontent.com/yangjd0607/milkywayidle_plugins/master/outputs/MWI-Market-Tier-Highlighter.user.js)**
 
+镜像下载：[jsDelivr 镜像](https://cdn.jsdelivr.net/gh/yangjd0607/milkywayidle_plugins@master/outputs/MWI-Market-Tier-Highlighter.user.js) · [Fastly 备用镜像](https://fastly.jsdelivr.net/gh/yangjd0607/milkywayidle_plugins@master/outputs/MWI-Market-Tier-Highlighter.user.js)。CDN 可能有缓存延迟；从镜像安装后，自动更新仍读取脚本内的 GitHub Raw 地址。每次发布会同时提供原地址和两个镜像地址，并核对各自版本。
+
 安装 Tampermonkey 后打开上述链接，确认安装或更新同名脚本，再刷新游戏。旧版禁用了自动更新，需要手动安装本版一次；之后按脚本管理器设置检查更新。停用重复副本。
 
 - 无需打开弹窗，即可查看卖一、低一档建议卖价、买一及成交区间。

@@ -4,6 +4,8 @@
 
 [安装 / 订阅自动更新](https://raw.githubusercontent.com/yangjd0607/milkywayidle_plugins/master/outputs/MWI-Market-Tier-Highlighter.user.js) · [GitHub 仓库](https://github.com/yangjd0607/milkywayidle_plugins)
 
+镜像下载：[jsDelivr](https://cdn.jsdelivr.net/gh/yangjd0607/milkywayidle_plugins@master/outputs/MWI-Market-Tier-Highlighter.user.js) · [Fastly 备用](https://fastly.jsdelivr.net/gh/yangjd0607/milkywayidle_plugins@master/outputs/MWI-Market-Tier-Highlighter.user.js)。CDN 可能存在缓存延迟；从镜像安装后，脚本内部的自动更新地址仍为 GitHub Raw。以后发布时会同时提供原地址和这两个镜像地址，并注明实际核对的版本。
+
 从 `.5` 起启用 GitHub 自动更新。旧版本设置了 `@updateURL none`，需从上述地址手动安装新版一次，之后由油猴按其更新设置检查更高版本。后续固定使用 `master/outputs/MWI-Market-Tier-Highlighter.user.js`，发布时递增 `@version`；Git 标签用于留档，自动更新以该固定地址中的 `@version` 为准。
 
 本版将订单列表的操作按钮边框改为**数量字体按价格分组着色**：同价行同色，最优价组绿色，其余价格组用不同颜色，操作按钮恢复原样。继续支持原生列表的 K/M/B/T 价格：优先读取完整值或游戏当前订单簿；只有缩写时，结合游戏显示精度和合法档距，在可以唯一确定时还原数值。截图中的 **256K = 256,000，上一档 255,000**；**15.66M = 15,660,000，上一档 15,600,000**。
