@@ -2,7 +2,7 @@
 // @name         MWI 市场最优档与限价提示
 // @name:en      MWI Market Tier & Price Limit Highlighter
 // @namespace    local.codex.mwi.market-tier-highlighter
-// @version      20261202.0.10.18
+// @version      20261209.0.10.19
 // @description  只读显示买卖建议价、成交风险和数量价格分组配色，不自动填价或交易。
 // @match        https://www.milkywayidle.com/*
 // @match        https://test.milkywayidle.com/*
@@ -477,7 +477,8 @@
             tr('区间外可挂单，但会受边界限制或等待区间移动', 'Outside-range listing; band limits or delayed execution apply') };
         if (!isSell) {
             if (!ask?.exact) return { tone: 'limit', brief: tr('卖一未确认', 'Ask unavailable'), text: tr('缺少精确左一价，无法确认买单成交方式', 'Exact lowest ask unavailable; buy execution unknown') };
-            if (ask.value < bounds.min || ask.value > bounds.max) return { tone: 'limit', brief: tr('卖一在区间外', 'Ask outside range'), text: tr('左一在成交区间外，不能仅按报价判断即时成交', 'Lowest ask is outside the tradable range; execution is uncertain') };
+            // An outside ask only makes execution uncertain when this buy crosses it.
+            if (price >= ask.value && (ask.value < bounds.min || ask.value > bounds.max)) return { tone: 'limit', brief: tr('卖一在区间外', 'Ask outside range'), text: tr('左一在成交区间外，不能仅按报价判断即时成交', 'Lowest ask is outside the tradable range; execution is uncertain') };
             if (price >= ask.value) return { tone: 'other', brief: tr('可能直接成交', 'May execute immediately'), text: tr('买价等于或高于左一（卖一），可能直接成交', 'Buy price equals or exceeds the lowest ask; may execute immediately') };
             if (!bid?.exact) return { tone: 'limit', brief: tr('买一未确认', 'Bid unavailable'), text: tr('缺少精确右一价，无法确认是否同价排队', 'Exact highest bid unavailable; same-price queue status unknown') };
             if (price === bid.value) return { tone: 'limit', brief: tr('同价排队', 'Same-price queue'), text: tr('买价等于右一（买一），低于左一，同价排队', 'Buy price equals the highest bid and is below the lowest ask; same-price queue') };
@@ -488,7 +489,8 @@
                 tr('低于右一（买一），可能直接成交', 'Below the highest bid; may execute immediately') };
         }
         if (!bid?.exact) return { tone: 'limit', brief: tr('买一未确认', 'Bid unavailable'), text: tr('缺少精确右一价，无法确认是否会直接成交', 'Exact highest bid unavailable; execution status unknown') };
-        if (bounds && (bid.value < bounds.min || bid.value > bounds.max)) return { tone: 'limit', brief: tr('买一在区间外', 'Bid outside range'), text:
+        // A bid below the band cannot cross an in-range sell; still compare the ask.
+        if (price <= bid.value && (bid.value < bounds.min || bid.value > bounds.max)) return { tone: 'limit', brief: tr('买一在区间外', 'Bid outside range'), text:
             tr('右一在成交区间外，不能仅按报价判断即时成交', 'Highest bid is outside the tradable range; execution is uncertain') };
         if (!ask?.exact) return { tone: 'limit', brief: tr('卖一未确认', 'Ask unavailable'), text: tr('缺少精确左一价，无法确认卖价是否更优', 'Exact lowest ask unavailable; sell-price competitiveness unknown') };
         if (price < ask.value) return { tone: 'best', brief: tr('优于卖一', 'Better than lowest ask'), text:
