@@ -2,7 +2,7 @@
 // @name         MWI 市场最优档与限价提示
 // @name:en      MWI Market Tier & Price Limit Highlighter
 // @namespace    local.codex.mwi.market-tier-highlighter
-// @version      20261209.0.10.19
+// @version      20261210.0.10.20
 // @description  只读显示买卖建议价、成交风险和数量价格分组配色，不自动填价或交易。
 // @match        https://www.milkywayidle.com/*
 // @match        https://test.milkywayidle.com/*
@@ -482,7 +482,8 @@
             if (price >= ask.value) return { tone: 'other', brief: tr('可能直接成交', 'May execute immediately'), text: tr('买价等于或高于左一（卖一），可能直接成交', 'Buy price equals or exceeds the lowest ask; may execute immediately') };
             if (!bid?.exact) return { tone: 'limit', brief: tr('买一未确认', 'Bid unavailable'), text: tr('缺少精确右一价，无法确认是否同价排队', 'Exact highest bid unavailable; same-price queue status unknown') };
             if (price === bid.value) return { tone: 'limit', brief: tr('同价排队', 'Same-price queue'), text: tr('买价等于右一（买一），低于左一，同价排队', 'Buy price equals the highest bid and is below the lowest ask; same-price queue') };
-            return { tone: 'best', brief: price > bid.value ? tr('优于买一', 'Better than highest bid') : tr('低于买一', 'Below highest bid'), text: tr('买价低于左一（卖一），且不同于右一，按买单排队', 'Buy price is below the lowest ask and differs from the highest bid; queues as a bid') };
+            if (price < bid.value) return { tone: 'limit', brief: tr('低于买一', 'Below highest bid'), text: tr('买价低于右一（买一），价格不占优', 'Buy price is below the highest bid; less competitive buy price') };
+            return { tone: 'best', brief: tr('优于买一', 'Better than highest bid'), text: tr('买价高于右一（买一），低于左一（卖一）', 'Buy price is above the highest bid and below the lowest ask') };
         }
         if (bid?.exact && price <= bid.value && (!bounds || bid.value >= bounds.min && bid.value <= bounds.max)) {
             return { tone: 'other', brief: tr('可能直接成交', 'May execute immediately'), text: price === bid.value ? tr('等于右一（买一），可能直接成交', 'Equals the highest bid; may execute immediately') :
