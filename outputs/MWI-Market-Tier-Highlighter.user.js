@@ -2,7 +2,7 @@
 // @name         MWI 市场最优档与限价提示
 // @name:en      MWI Market Tier & Price Limit Highlighter
 // @namespace    local.codex.mwi.market-tier-highlighter
-// @version      20261211.0.10.21
+// @version      20261211.0.10.22
 // @description  只读显示买卖建议价、成交风险和数量价格分组配色，不自动填价或交易。
 // @match        https://www.milkywayidle.com/*
 // @match        https://test.milkywayidle.com/*
@@ -57,12 +57,18 @@
             outline-offset: 2px !important;
             box-shadow: 0 0 0 1px #10251b !important;
         }
-        [data-mwi-market-tier="other"], [data-mwi-market-tier="outside"] {
+        [data-mwi-market-tier="other"] {
             outline: 2px solid #fb7185 !important;
             outline-offset: 2px !important;
             box-shadow: 0 0 0 1px #35151d !important;
         }
-        [data-mwi-market-tier="outside"] { outline-style: dashed !important; }
+        [data-mwi-market-tier="outside"] {
+            outline: 2px solid #ef4444 !important; outline-offset: 2px !important;
+            box-shadow: 0 0 0 1px #451317 !important;
+        }
+        [data-mwi-market-tier="uncompetitive"] {
+            outline: 2px solid #ffb020 !important; outline-offset: 2px !important;
+        }
         [data-mwi-market-tier="limit"] {
             outline: 2px solid #fcd34d !important; outline-offset: 2px !important;
         }
@@ -72,9 +78,13 @@
             font-size: 12px; line-height: 1.7; text-align: left;
         }
         .${PREFIX}-sell-preview[data-tone="other"] { border-color: #fb7185; background: #2c1b24; }
+        .${PREFIX}-sell-preview[data-tone="outside"] { border-color: #ef4444; background: #351719; }
+        .${PREFIX}-sell-preview[data-tone="uncompetitive"] { border-color: #ffb020; background: #302317; }
         .${PREFIX}-sell-preview[data-tone="limit"] { border-color: #fcd34d; background: #2c271b; }
         .${PREFIX}-sell-preview strong { color: #86efac; font-size: 14px; }
         .${PREFIX}-sell-preview[data-tone="other"] strong { color: #fda4af; }
+        .${PREFIX}-sell-preview[data-tone="outside"] strong { color: #ff5252; }
+        .${PREFIX}-sell-preview[data-tone="uncompetitive"] strong { color: #ffb020; }
         .${PREFIX}-sell-preview[data-tone="limit"] strong { color: #fcd34d; }
         .${PREFIX}-preview-bar {
             display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start;
@@ -488,7 +498,7 @@
         const { ask, bid, askEmpty, bidEmpty, bounds } = context;
         if (!validPrice(price)) return { tone: 'limit', brief: tr('价格未读取', 'Price unavailable'), text: tr('未读取到当前填写价格', 'Current price not readable') };
         if (!bounds) return { tone: 'limit', brief: tr('区间未读取', 'Range unavailable'), text: tr('成交区间未读取，暂不判断成交方式', 'Tradable range unavailable; execution status not assessed') };
-        if (price < bounds.min || price > bounds.max) return { tone: 'other', brief: tr('成交区间外', 'Outside range'), text:
+        if (price < bounds.min || price > bounds.max) return { tone: 'outside', brief: tr('成交区间外', 'Outside range'), text:
             tr('区间外可挂单，但会受边界限制或等待区间移动', 'Outside-range listing; band limits or delayed execution apply') };
 
         // Both sides use the same priority: band, execution risk, then queue rank.
@@ -518,7 +528,7 @@
             if (price === own.value) return { tone: 'limit', brief: tr('同价排队', 'Same-price queue'), text:
                 `${isSell ? tr('等于左一（卖一）', 'Equals the lowest ask') : tr('等于右一（买一）', 'Equals the highest bid')}；${safety}` };
             const better = isSell ? price < own.value : price > own.value;
-            return { tone: better ? 'best' : 'limit', brief: isSell ?
+            return { tone: better ? 'best' : 'uncompetitive', brief: isSell ?
                 (better ? tr('优于卖一', 'Better than lowest ask') : tr('高于卖一', 'Above lowest ask')) :
                 (better ? tr('优于买一', 'Better than highest bid') : tr('低于买一', 'Below highest bid')),
                 text: `${isSell ? (better ? tr('低于左一（卖一）', 'Below the lowest ask') : tr('高于左一（卖一），价格不占优', 'Above the lowest ask; less competitive')) :
