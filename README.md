@@ -2,22 +2,19 @@
 
 ## 迷宫时间进度提醒
 
-当前版本：**20261211.0.10.5**。
+当前版本：**20261211.0.10.6**。
 
 **[点击安装 / 订阅自动更新](https://raw.githubusercontent.com/yangjd0607/milkywayidle_plugins/master/outputs/MWI-Labyrinth-Pace-Reminder.user.js)**
 
-镜像：[jsDelivr](https://cdn.jsdelivr.net/gh/yangjd0607/milkywayidle_plugins@master/outputs/MWI-Labyrinth-Pace-Reminder.user.js) · [Fastly](https://fastly.jsdelivr.net/gh/yangjd0607/milkywayidle_plugins@master/outputs/MWI-Labyrinth-Pace-Reminder.user.js)。镜像可能缓存旧版，安装前核对版本；自动更新使用固定GitHub Raw地址。
+镜像：[jsDelivr](https://cdn.jsdelivr.net/gh/yangjd0607/milkywayidle_plugins@master/outputs/MWI-Labyrinth-Pace-Reminder.user.js) · [Fastly](https://fastly.jsdelivr.net/gh/yangjd0607/milkywayidle_plugins@master/outputs/MWI-Labyrinth-Pace-Reminder.user.js)。镜像可能缓存旧版，自动更新仍走固定GitHub Raw地址。
 
-独立插件，为迷宫顶部原生进度条填充和边框着色，不使用胜率，总时长120秒。
+按用户要求恢复首版简单规则：总时长120秒，领先>2秒绿、落后>2秒红、其余黄。开局仅已用时<10秒且完成度<20%时固定黄，达到20%或10秒即正常判断，不使用胜率。
 
-- 开局仅在已用时<10秒且进度<=20%时强制黄色，超过20%立即正常判断。
-- 生活房：落后时宽容一轮实际动作等待，最多10秒；领先超过基准1个百分点即可绿，不再以潜在双倍进度放大容差。开局满10秒仍0%直接红。截图0%／剩余1分23秒红，97%／剩15秒绿。可用原生生活技能标题和进度／时间兜底，可选动作数据缺失不再一律黄色。
-- 战斗房：优先当前游戏血量，读不到时使用可见“房间”中的原生生命值数字兜底，核对敌人名称、顶部进度和倒计时，不误读法力或旧房间。结合敌我血量和最多15秒的净血量趋势；若观察未满5秒，但进度>20%、进度领先且我方血量比例明显占优，可先绿并标注趋势观察中。缺少血量仍黄，不推测安全。
-- 悬停查看具体原因，切房／重试隔离历史，离开迷宫恢复原色。仅只读，不操作游戏。
+战斗只看当前敌我剩余血量比例与时间：时间落后或我方血量比例低则红，时间领先且我方血量比例高则绿，其余黄。删除秒伤、趋势、观察窗口、击杀／生存预测和历史缓存。保留当前游戏及原生房间HP只读兜底，必要血量未知时黄并说明。
 
-当前通过JavaScript语法检查，未连接登录后游戏。最小确认：在已有挑战中观察上述两张生活截图对应颜色，以及开局<=20%黄色、>20%解除强制黄；战斗查看血量及趋势提示，无需额外点击停止或交易。
+语法检查通过，尚未登录游戏实测。更新刷新后观察0%／37秒红、97%／剩15秒生活绿，战斗我方约97%而敌方约16%或3.5%、时间充足时直接绿；无需额外点击停止或交易。
 
-[使用说明、规则核查来源与最小确认](outputs/MWI-Labyrinth-Pace-Reminder-使用说明.md)
+[详细使用说明与最小确认](outputs/MWI-Labyrinth-Pace-Reminder-使用说明.md)
 
 ## 收益2：多步冲泡利润
 
