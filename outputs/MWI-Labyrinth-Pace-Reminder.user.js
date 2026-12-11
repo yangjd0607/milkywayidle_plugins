@@ -2,8 +2,8 @@
 // @name         MWI 迷宫时间进度提醒
 // @name:en      MWI Labyrinth Pace Reminder
 // @namespace    local.codex.mwi.labyrinth-pace-reminder
-// @version      20261211.0.10.6
-// @description  迷宫按120秒线性时间基准提示，战斗仅结合当前敌我血量；前10秒且进度低于20%时黄色，不使用胜率。
+// @version      20261211.0.10.7
+// @description  迷宫按120秒时间基准提示；战斗最后10秒未完成优先红色，结合当前血量，前10秒且进度低于20%时黄色。
 // @match        https://www.milkywayidle.com/*
 // @match        https://test.milkywayidle.com/*
 // @match        https://www.milkywayidlecn.com/*
@@ -20,12 +20,13 @@
     'use strict';
 
     const PREFIX = 'mwi-labyrinth-pace';
-    const VERSION = '20261211.0.10.6';
+    const VERSION = '20261211.0.10.7';
     const STATE_ATTRIBUTE = `data-${PREFIX}`;
     const TOTAL_SECONDS = 120;
     const START_GRACE_SECONDS = 10;
     const START_GRACE_PROGRESS_PERCENT = 20;
     const PACE_TOLERANCE_SECONDS = 2;
+    const COMBAT_TIME_WARNING_SECONDS = 10;
     const selector = (component, name) => `[class*="${component}_${name}__"]`;
     const CURRENT_ACTION = selector('Header', 'currentAction');
     const BAR = selector('ProgressBar', 'progressBar');
@@ -196,7 +197,18 @@
         return candidates.length === 1 ? candidates[0] : null;
     }
 
-    function combatVerdict(snapshot, pace, percent) {
+    function combatVerdict(snapshot, pace, percent, remaining) {
+        // A nearly expired room takes priority over a favorable HP comparison.
+        // Native progress/time remain usable even if optional HP cannot be read.
+        if (remaining <= COMBAT_TIME_WARNING_SECONDS && percent < 100) {
+            return {
+                state: 'behind', reason: '战斗房 · 剩余不超过10秒，敌方尚未击败',
+                detail: `剩余 ${remaining} 秒，完成度 ${percent.toFixed(1)}%；临近超时优先红色，不受我方高血量影响。`
+            };
+        }
+        if (pace.state === 'behind') {
+            return { state: 'behind', reason: '战斗房 · 进度落后时间基准', detail: pace.detail };
+        }
         if (!snapshot) return { state: 'even', reason: '战斗房 · 未读到敌我血量；可打开“房间”页显示原生血条' };
         const { own, enemy } = snapshot;
         if (Math.abs((1 - enemy.current / enemy.maximum) * 100 - percent) > 1) {
@@ -208,10 +220,6 @@
             `敌方总血量 ${enemy.current.toFixed(0)}/${enemy.maximum.toFixed(0)}（${(enemyRatio * 100).toFixed(1)}%）。\n` +
             `${pace.detail}\n数据来源：${snapshot.source}。`;
         const result = (state, reason) => ({ state, reason: `战斗房 · ${reason}`, detail });
-        if (own.current === 0 && enemy.current === 0) return result('even', '双方血量清空，等待结算');
-        if (own.current === 0 || snapshot.leftCombat) return result('behind', '我方已倒下或离场');
-        if (enemy.current === 0) return result('ahead', '敌方血量清空，等待结算');
-        if (pace.state === 'behind') return result('behind', '进度落后时间基准');
         if (ownRatio < enemyRatio) return result('behind', '我方剩余血量比例低于敌方');
         if (pace.state === 'ahead' && ownRatio > enemyRatio) return result('ahead', '时间进度与血量均占优');
         return result('even', '进度接近基准或双方剩余血量比例相同');
@@ -253,7 +261,10 @@
             if (room.kind === 'skilling') {
                 verdict = { ...pace, reason: `生活房 · ${pace.reason}` };
             } else {
-                verdict = combatVerdict(combatHealth, pace, percent);
+                // Finished combat only releases our styles; it has no verdict.
+                if (percent >= 100 || combatHealth?.own.current === 0 ||
+                    combatHealth?.enemy.current === 0 || combatHealth?.leftCombat) return null;
+                verdict = combatVerdict(combatHealth, pace, percent, remaining);
             }
         } else {
             verdict = { state: 'even', reason: '未确认房间数据；战斗可打开“房间”页显示原生血条' };
@@ -268,7 +279,7 @@
             `实际进度 ${percent.toFixed(1)}%，时间基准 ${expected.toFixed(1)}%；剩余 ${remaining} 秒。\n` +
             (verdict.detail ? `${verdict.detail}\n` : '') +
             '总时长 120 秒；25% 对应剩余 1分30秒，50% 对应剩余 1分钟。\n' +
-            '前10秒且进度低于20%时黄色；生活按首版时间基准，战斗只比较当前血量比例和时间。不使用胜率。';
+            '前10秒且进度低于20%时黄色；战斗剩余不超过10秒且未完成优先红色，结束后清理提示。不使用胜率。';
         return { state: color, description };
     }
 
