@@ -2,7 +2,7 @@
 // @name         MWI 市场最优档与限价提示
 // @name:en      MWI Market Tier & Price Limit Highlighter
 // @namespace    local.codex.mwi.market-tier-highlighter
-// @version      20261211.0.10.22
+// @version      20261211.0.10.23
 // @description  只读显示买卖建议价、成交风险和数量价格分组配色，不自动填价或交易。
 // @match        https://www.milkywayidle.com/*
 // @match        https://test.milkywayidle.com/*
@@ -94,6 +94,9 @@
         .${PREFIX}-preview-bar > .${PREFIX}-sell-preview { margin: 0; padding: 6px 8px; min-width: 0; box-sizing: border-box; }
         .${PREFIX}-preview-bar > .${PREFIX}-sell-preview:only-child { grid-column: 1 / -1; }
         .${PREFIX}-preview-bar .${PREFIX}-preview-heading strong { position: relative; min-width: 0; overflow-wrap: anywhere; }
+        .${PREFIX}-preview-bar .${PREFIX}-sell-preview[data-range-reference="true"] .${PREFIX}-summary-compact {
+            white-space: normal; overflow-wrap: anywhere;
+        }
         .${PREFIX}-summary-compact { display: none; }
         .${PREFIX}-preview-heading { display: flex; align-items: center; gap: 8px; }
         .${PREFIX}-preview-heading strong { flex: 1 1 auto; min-width: 0; }
@@ -260,7 +263,9 @@
             const max = exactNumber(match[2]);
             return min !== null && max !== null && min <= max ? { min, max } : null;
         }
-        for (const text of [range?.getAttribute('title'), pageText(range)]) {
+        const rangeTexts = range ? [range, ...range.querySelectorAll('[title], [aria-label]')]
+            .flatMap(element => [element.getAttribute('title'), element.getAttribute('aria-label')]) : [];
+        for (const text of [...rangeTexts, pageText(range)]) {
             const bounds = parseRange(text);
             if (bounds) return bounds;
         }
@@ -325,8 +330,9 @@
 
     function readTable(table, info, source) {
         const { side, priceColumn, header } = info;
-        const rows = [...table.rows].filter(row =>
-            row !== header && !row.querySelector('th') && row.cells.length > priceColumn + 1 &&
+        const bodyRows = [...table.rows].filter(row => row !== header && !row.querySelector('th'));
+        const rows = bodyRows.filter(row =>
+            row.cells.length > priceColumn + 1 &&
             row.cells[priceColumn].colSpan === 1 &&
             !hasClass(row, 'hiddenListingsSeparator') &&
             !hasClass(row, 'outsideRangeSeparator') && !hasClass(row, 'hiddenListing'));
@@ -340,10 +346,14 @@
             const raw = useBook ? orders[index]?.price : null;
             return !dom?.exact && validPrice(raw) ? { value: raw, exact: true, text: priceText(raw) } : resolveQuote(dom, level);
         });
-        // A rendered native table with an empty tbody is a loaded empty side.
+        // A rendered header with no meaningful body rows is a loaded empty side.
+        // Empty native books need not retain a tbody; plugins may move the header
+        // into it or insert whitespace-only layout rows.
         // Hidden/separator/unreadable rows and a conflicting nonempty book are
         // not evidence of emptiness. Never reuse its stale first quote.
-        const blank = table.tBodies.length > 0 && [...table.tBodies].every(body => body.rows.length === 0);
+        const blank = bodyRows.every(row => !pageText(row) &&
+            !row.querySelector('button, [role="button"], input, img, [class*="Button_button"]') &&
+            !hasClass(row, 'hiddenListing') && !hasClass(row, 'hiddenListingsSeparator') && !hasClass(row, 'outsideRangeSeparator'));
         const empty = blank && (!orders || Array.isArray(orders) && orders.length === 0);
         return { rows, quotes, empty, blank };
     }
@@ -643,17 +653,25 @@
             (isSell ? tr('无卖单参考', 'No ask reference') : tr('无买单参考', 'No bid reference')) : tr('暂无法计算', 'Unavailable'),
             text: context.reason || (isSell ? tr('未读取到卖一数值', 'Lowest ask number not readable') : tr('未读取到买一数值', 'Highest bid number not readable')) } :
             priceRelation(price, context, isSell);
-        const label = quote ? (quote.exact ? priceText(quote.value) : quote.text) : '—';
+        // A confirmed band is useful even without a same-side quote. Label it
+        // as a range, never as a synthetic bid/ask or an executable suggestion.
+        const rangeReference = !modal && !quote && !!context.bounds;
+        if (element.dataset.rangeReference !== String(rangeReference)) element.dataset.rangeReference = String(rangeReference);
+        const label = quote ? (quote.exact ? priceText(quote.value) : quote.text) : rangeReference ?
+            `${priceText(context.bounds.min)}–${priceText(context.bounds.max)}` : '—';
         const ask = context.ask ? (context.ask.exact ? priceText(context.ask.value) : context.ask.text) :
             (context.askEmpty ? tr('无卖单', 'No asks') : tr('未确认', 'Unconfirmed'));
         const bid = context.bid ? (context.bid.exact ? priceText(context.bid.value) : context.bid.text) :
             (context.bidEmpty ? tr('无买单', 'No bids') : tr('未确认', 'Unconfirmed'));
-        const labelName = modal ? (isSell ? tr('卖价', 'Sell price') : tr('买价', 'Buy price')) :
+        const labelName = rangeReference ? (isSell ? tr('卖价范围', 'Sell range') : tr('买价范围', 'Buy range')) :
+            modal ? (isSell ? tr('卖价', 'Sell price') : tr('买价', 'Buy price')) :
             (isSell ? tr('建议卖价', 'Suggested sell price') : tr('建议买价', 'Suggested buy price'));
         const base = isSell ? context.ask : context.bid;
         const heading = `${labelName} ${label} · ${relation.brief || relation.text}`;
-        const compactPrice = quote?.exact && quote.value >= 100000 ? nativePriceFormat(quote.value).label : label;
-        const compactHeading = `${isSell ? tr('卖', 'Sell') : tr('买', 'Buy')} ${compactPrice}`;
+        const compactPrice = rangeReference ? `${nativePriceFormat(context.bounds.min).label}–${nativePriceFormat(context.bounds.max).label}` :
+            quote?.exact && quote.value >= 100000 ? nativePriceFormat(quote.value).label : label;
+        const compactHeading = `${rangeReference ? (isSell ? tr('卖价范围', 'Sell range') : tr('买价范围', 'Buy range')) :
+            (isSell ? tr('卖', 'Sell') : tr('买', 'Buy'))} ${compactPrice}`;
         const detail = [
             `${labelName} ${label}`,
             relation.text,
@@ -717,7 +735,8 @@
                 const advice = adviceContext(context, isSell);
                 const quote = advice.price === null ? null : { value: advice.price, exact: true };
                 const relation = preview(bar, null, advice, quote, false, touchedPreviews, isSell);
-                mark(button, relation.tone, advice.price === null ? advice.reason :
+                mark(button, relation.tone, advice.price === null ? [advice.reason,
+                    advice.bounds ? `${tr('成交区间', 'Tradable range')} ${priceText(advice.bounds.min)}–${priceText(advice.bounds.max)}` : ''].filter(Boolean).join('\n') :
                     `${isSell ? tr('建议卖价', 'Suggested sell price') : tr('建议买价', 'Suggested buy price')}: ${priceText(advice.price)}\n${relation.text}`, touched);
             }
             const modal = activeListing?.panel === panel ? visibleModal : null;
