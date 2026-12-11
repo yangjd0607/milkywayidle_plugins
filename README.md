@@ -2,21 +2,22 @@
 
 ## 迷宫时间进度提醒
 
-当前版本：**20261211.0.10.3**。
+当前版本：**20261211.0.10.4**。
 
 **[点击安装 / 订阅自动更新](https://raw.githubusercontent.com/yangjd0607/milkywayidle_plugins/master/outputs/MWI-Labyrinth-Pace-Reminder.user.js)**
 
-镜像：[jsDelivr](https://cdn.jsdelivr.net/gh/yangjd0607/milkywayidle_plugins@master/outputs/MWI-Labyrinth-Pace-Reminder.user.js) · [Fastly](https://fastly.jsdelivr.net/gh/yangjd0607/milkywayidle_plugins@master/outputs/MWI-Labyrinth-Pace-Reminder.user.js)。镜像可能缓存旧版，安装前核对版本；自动更新使用固定 GitHub Raw 地址。
+镜像：[jsDelivr](https://cdn.jsdelivr.net/gh/yangjd0607/milkywayidle_plugins@master/outputs/MWI-Labyrinth-Pace-Reminder.user.js) · [Fastly](https://fastly.jsdelivr.net/gh/yangjd0607/milkywayidle_plugins@master/outputs/MWI-Labyrinth-Pace-Reminder.user.js)。镜像可能缓存旧版，安装前核对版本；自动更新使用固定GitHub Raw地址。
 
-独立插件，为顶部迷宫原生进度条填充和边框着色，保留120秒总时长和每房前10秒黄色宽容，不使用上方胜率。
+独立插件，为迷宫顶部原生进度条填充和边框着色，不使用胜率，总时长120秒。
 
-- 生活房：宽容按本房服务器实际动作耗时、单次工作量及已观察单轮进度跳变动态设置，不固定为2秒，也不假设6秒／次或每次7–24%。强化房不套用普通工作量公式。
-- 战斗房：结合敌我当前／最大血量，观察最近最多15秒、至少5秒的净血量变化，比较预计击杀时间、时限和我方生存时间。可能先倒下或超时为红，有余量为绿，边界或数据不足为黄。
-- 悬停显示对应房间的判断依据；切换房间、重试或角色时隔离历史，离开迷宫恢复原色。数据读取只读，不操作游戏。
+- 开局仅在已用时<10秒且进度<=20%时强制黄色，超过20%立即正常判断。
+- 生活房：落后时宽容一轮实际动作等待，最多10秒；领先超过基准1个百分点即可绿，不再以潜在双倍进度放大容差。开局满10秒仍0%直接红。截图0%／剩余1分23秒红，97%／剩15秒绿。可用原生生活技能标题和进度／时间兜底，可选动作数据缺失不再一律黄色。
+- 战斗房：结合敌我血量和最多15秒的净血量趋势；若观察未满5秒，但进度>20%、进度领先且我方血量比例明显占优，可先绿并标注趋势观察中。缺少血量仍黄，不推测安全。
+- 悬停查看具体原因，切房／重试隔离历史，离开迷宫恢复原色。仅只读，不操作游戏。
 
-已读取当前游戏公开前端核查字段与显示逻辑；服务端的成功提前结算、失败耗满整轮及固定进度范围未获证实，不将其写成固定规则。当前通过JavaScript语法检查，未连接登录后游戏；最小确认是在已有生活房悬停查看动态宽容，在战斗房查看血量和趋势，确认前10秒黄色和切房更新，无需额外点击停止或交易。
+当前通过JavaScript语法检查，未连接登录后游戏。最小确认：在已有挑战中观察上述两张生活截图对应颜色，以及开局<=20%黄色、>20%解除强制黄；战斗查看血量及趋势提示，无需额外点击停止或交易。
 
-[详细规则、核查来源与最小手动确认](outputs/MWI-Labyrinth-Pace-Reminder-使用说明.md)
+[使用说明、规则核查来源与最小确认](outputs/MWI-Labyrinth-Pace-Reminder-使用说明.md)
 
 ## 收益2：多步冲泡利润
 
