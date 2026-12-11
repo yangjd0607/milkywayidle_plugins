@@ -57,3 +57,13 @@
 - 发布仅提交相关文件、保留远端已有内容，不强推。订阅从 `master` 固定 Raw 地址读取版本；发布后应报告是否推送成功及可用订阅链接。
 - 用户要求以后每次更新同时交付 GitHub 原地址、jsDelivr 镜像和 Fastly 备用镜像，并读取对应地址确认实际版本及可访问性。镜像模板分别为 `https://cdn.jsdelivr.net/gh/yangjd0607/milkywayidle_plugins@master/outputs/脚本文件名.user.js` 和 `https://fastly.jsdelivr.net/gh/yangjd0607/milkywayidle_plugins@master/outputs/脚本文件名.user.js`。CDN 可能缓存旧版，未同步必须如实说明；镜像安装文件仍保留自身的 GitHub Raw 自动更新地址，用户另行要求后才改更新来源。
 - 交付本次版本可使用 `@v版本号` 的标签镜像避开分支缓存，仍须读取核对版本；镜像安装后的自动更新来源由脚本内 GitHub Raw 地址决定。
+
+## 独立迷宫时间进度提醒
+
+- 文件：`outputs/MWI-Labyrinth-Pace-Reminder.user.js`，当前版本 `20261211.0.10.1`；使用说明：`outputs/MWI-Labyrinth-Pace-Reminder-使用说明.md`。
+- 独立名称和 namespace，与收益2、市场档位及原版收益插件并存。自动更新使用本仓库 `master/outputs/MWI-Labyrinth-Pace-Reminder.user.js` 的固定 GitHub Raw 地址。发布时保留已有插件，提供并读取核对 Raw、jsDelivr 和 Fastly 三个地址的版本。
+- 总时长固定120秒，仅比较顶部当前迷宫房间的实际进度与时间进度，不使用标题中的胜率。25%对应剩余1分30秒，50%对应剩余1分钟；0%且剩余1分45秒为红，截图42%且剩余1分25秒为绿。
+- 领先秒数 = 实际进度 × 120 - (120 - 剩余秒数)，此处实际进度使用0–1比例。领先超过2秒为绿，落后超过2秒为红，±2秒内为黄，吸收原生显示取整误差。着色原进度条填充及边框，悬停和无障碍描述显示差值。
+- 优先使用与原生百分比标签一致的精确填充宽度；倒计时读取原生显示，不另起本地计时。不把胜率当成进度，不写游戏状态、不改进度宽度、不拦截WebSocket、不点击停止或其他操作。行进、缺失数据、切房和离开迷宫时清理本实例过期样式。
+- 最小检查：`node --check outputs/MWI-Labyrinth-Pace-Reminder.user.js`。当前仅语法检查，未连接登录后游戏。最小手动确认：已有迷宫挑战中观察红黄绿，悬停查看差值，切房同步、离开迷宫恢复原色；不要求额外消耗或点击操作按钮。
+- 修改时仅递增此独立脚本版本，并同步维护规则、使用说明和发布README；不因此改动收益2或市场插件版本。
