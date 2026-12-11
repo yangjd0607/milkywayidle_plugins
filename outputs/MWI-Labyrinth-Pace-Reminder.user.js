@@ -2,7 +2,7 @@
 // @name         MWI 迷宫时间进度提醒
 // @name:en      MWI Labyrinth Pace Reminder
 // @namespace    local.codex.mwi.labyrinth-pace-reminder
-// @version      20261211.0.10.4
+// @version      20261211.0.10.5
 // @description  迷宫生活房按实际动作时间提醒，战斗房结合敌我血量；前10秒仅进度不超过20%时宽容，不使用胜率。
 // @match        https://www.milkywayidle.com/*
 // @match        https://test.milkywayidle.com/*
@@ -20,6 +20,7 @@
     'use strict';
 
     const PREFIX = 'mwi-labyrinth-pace';
+    const VERSION = '20261211.0.10.5';
     const STATE_ATTRIBUTE = `data-${PREFIX}`;
     const TOTAL_SECONDS = 120;
     const START_GRACE_SECONDS = 10;
@@ -37,6 +38,8 @@
     const TEXT = selector('ProgressBar', 'text');
     const marked = new Map();
     const histories = new WeakMap();
+    const nativeUnitIds = new WeakMap();
+    let nextNativeUnitId = 0;
     let pendingFrame = null;
 
     if (document.getElementById(`${PREFIX}-style`)) return;
@@ -177,35 +180,90 @@
         return { current: Math.max(0, Math.min(maximum, current)), maximum };
     }
 
-    function combatVerdict(state, history, percent, elapsed, remaining) {
-        const enemies = state.labyrinthBattleMonsters;
-        const player = state.battlePlayers?.find(unit => unit?.character?.id === state.character?.id) ||
-            (state.combatUnit?.character?.id === state.character?.id ? state.combatUnit : null);
+    function readStateCombatHealth(state) {
+        const enemies = state?.labyrinthBattleMonsters;
+        const player = state?.battlePlayers?.find(unit => unit?.character?.id === state.character?.id) ||
+            (state?.combatUnit?.character?.id === state?.character?.id ? state?.combatUnit : null);
         const own = readHealth(player);
-        if (!own || !Array.isArray(enemies) || !enemies.length) {
-            return { state: 'even', reason: '战斗房 · 敌我血量数据未齐，暂不判断安全' };
-        }
+        if (!own || !Array.isArray(enemies) || !enemies.length) return null;
         const enemy = { current: 0, maximum: 0 };
         for (const unit of enemies) {
             const health = readHealth(unit);
-            if (!health) return { state: 'even', reason: '战斗房 · 部分敌人血量未确认' };
+            if (!health) return null;
             // Include defeated enemies' maximum HP, matching the native header.
             enemy.current += health.current;
             enemy.maximum += health.maximum;
         }
+        return { own, enemy, leftCombat: !!player.leftCombat, source: '游戏当前React数据' };
+    }
+
+    function nativeUnitId(node) {
+        if (!nativeUnitIds.has(node)) nativeUnitIds.set(node, ++nextNativeUnitId);
+        return nativeUnitIds.get(node);
+    }
+
+    function readNativeHealth(unit) {
+        // HP and MP have separate native components. Never parse all unit text.
+        const label = unit.querySelector(`${selector('HitpointsBar', 'hitpointsBar')} ${selector('HitpointsBar', 'hpValue')}`);
+        const match = /^\s*(\d[\d,，\s\u00a0\u202f]*(?:\.\d+)?)\s*\/\s*(\d[\d,，\s\u00a0\u202f]*(?:\.\d+)?)\s*$/.exec(label?.textContent || '');
+        if (!match) return null; // Abbreviations or unreadable HP are unknown.
+        const current = Number(match[1].replace(/[,，\s\u00a0\u202f]/g, ''));
+        const maximum = Number(match[2].replace(/[,，\s\u00a0\u202f]/g, ''));
+        if (!finiteNumber(current) || !positiveNumber(maximum) || current < 0 || current > maximum) return null;
+        return { current, maximum };
+    }
+
+    function readNativeCombat(bar, percent, remaining, gameState) {
+        const title = bar.closest(CURRENT_ACTION)?.querySelector(selector('Header', 'displayName'))?.textContent || '';
+        const heading = /^\s*(?:迷宫|迷宮|Labyrinth)\s*[-–—]\s*(.*?)\s+Lv\.?\s*\d+/i.exec(title);
+        if (!heading) return null;
+        const enemyName = heading[1].trim();
+        const panels = document.querySelectorAll(`${selector('LabyrinthPanel', 'combatRoomContent')} ${selector('BattlePanel', 'battlePanel')}`);
+        const candidates = [];
+        for (const panel of panels) {
+            if (!panel.getClientRects().length || getComputedStyle(panel).visibility === 'hidden') continue;
+            const time = panel.querySelector(selector('BattlePanel', 'timeRemaining'))?.textContent || '';
+            const panelRemaining = parseRemainingSeconds(time.replace(/^[^\d]*/, ''));
+            if (panelRemaining === null || Math.abs(panelRemaining - remaining) > 1) continue;
+            const players = [...panel.querySelectorAll(`${selector('BattlePanel', 'playersArea')} ${selector('CombatUnit', 'combatUnit')}`)];
+            const enemies = [...panel.querySelectorAll(`${selector('BattlePanel', 'monstersArea')} ${selector('CombatUnit', 'combatUnit')}`)];
+            // Labyrinth rooms are solo. Refuse ambiguous party/player selection.
+            if (players.length !== 1 || !enemies.length) continue;
+            const playerName = players[0].querySelector(selector('CombatUnit', 'name'))?.textContent?.trim();
+            if (!playerName || (gameState?.character?.name && gameState.character.name !== playerName)) continue;
+            const names = enemies.map(unit => unit.querySelector(selector('CombatUnit', 'name'))?.textContent?.trim());
+            if (!names.includes(enemyName)) continue;
+            const own = readNativeHealth(players[0]);
+            const healths = enemies.map(readNativeHealth);
+            if (!own || healths.some(health => !health)) continue;
+            const enemy = healths.reduce((total, health) => ({
+                current: total.current + health.current, maximum: total.maximum + health.maximum
+            }), { current: 0, maximum: 0 });
+            if (Math.abs((1 - enemy.current / enemy.maximum) * 100 - percent) > 1) continue;
+            candidates.push({
+                room: { kind: 'combat', key: `native/${playerName}/${enemyName}/${enemies.map(nativeUnitId).join(',')}` },
+                health: { own, enemy, leftCombat: false, source: '原生迷宫房间生命值数字（已核对敌人、进度和倒计时）' }
+            });
+        }
+        return candidates.length === 1 ? candidates[0] : null;
+    }
+
+    function combatVerdict(snapshot, history, percent, elapsed, remaining) {
+        if (!snapshot) return { state: 'even', reason: '战斗房 · 未读到敌我血量；可打开“房间”页显示原生血条' };
+        const { own, enemy } = snapshot;
         if (Math.abs((1 - enemy.current / enemy.maximum) * 100 - percent) > 1) {
             return { state: 'even', reason: '战斗房 · 等待进度条与敌方血量同步' };
         }
         const healthDetail = `我方血量 ${own.current.toFixed(0)}/${own.maximum.toFixed(0)}` +
             `（${(own.current / own.maximum * 100).toFixed(1)}%）；` +
             `敌方总血量 ${enemy.current.toFixed(0)}/${enemy.maximum.toFixed(0)}` +
-            `（${(enemy.current / enemy.maximum * 100).toFixed(1)}%）。`;
+            `（${(enemy.current / enemy.maximum * 100).toFixed(1)}%）。\n数据来源：${snapshot.source}。`;
         const result = (color, reason, extra = '') => ({
             state: color, reason: `战斗房 · ${reason}`, detail: healthDetail + (extra ? `\n${extra}` : '')
         });
         if (enemy.current === 0 && own.current === 0) return result('even', '双方血量已清空，等待游戏结算');
         if (enemy.current === 0) return result('ahead', '敌方血量已清空，等待房间结算');
-        if (own.current === 0 || player.leftCombat) return result('behind', '我方已无可用战斗血量');
+        if (own.current === 0 || snapshot.leftCombat) return result('behind', '我方已无可用战斗血量');
         if (remaining === 0) return result('behind', '时间已到，敌方仍有剩余血量');
 
         const latest = history.samples[history.samples.length - 1];
@@ -273,18 +331,27 @@
             ? precisePercent : displayedPercent;
         const elapsed = TOTAL_SECONDS - remaining;
         const state = readGameState(bar);
-        const room = readRoom(state) || readHeaderSkillingRoom(bar);
+        let room = readRoom(state) || readHeaderSkillingRoom(bar);
+        let combatHealth = room?.kind === 'combat' ? readStateCombatHealth(state) : null;
+        if (room?.kind !== 'skilling' && (!combatHealth ||
+            Math.abs((1 - combatHealth.enemy.current / combatHealth.enemy.maximum) * 100 - percent) > 1)) {
+            const nativeCombat = readNativeCombat(bar, percent, remaining, state);
+            if (nativeCombat) {
+                room = nativeCombat.room;
+                combatHealth = nativeCombat.health;
+            }
+        }
         let verdict;
         if (room) {
             if (room.kind === 'skilling') {
                 histories.delete(bar);
                 verdict = skillingVerdict(state?.labyrinthRoomProgress, percent, elapsed, remaining);
             } else {
-                verdict = combatVerdict(state, getHistory(bar, room, elapsed), percent, elapsed, remaining);
+                verdict = combatVerdict(combatHealth, getHistory(bar, room, elapsed), percent, elapsed, remaining);
             }
         } else {
             histories.delete(bar);
-            verdict = { state: 'even', reason: '房间类型或实时数据未确认，暂不判断领先或安全' };
+            verdict = { state: 'even', reason: '未确认房间数据；战斗可打开“房间”页显示原生血条' };
         }
         const isGracePeriod = elapsed < START_GRACE_SECONDS && percent <= START_GRACE_PROGRESS_PERCENT;
         const color = isGracePeriod ? 'even' : verdict.state;
@@ -292,6 +359,7 @@
             : `${color === 'ahead' ? '绿色' : color === 'behind' ? '红色' : '黄色'} · ${verdict.reason}`;
         const expected = elapsed / TOTAL_SECONDS * 100;
         const description = `${conclusion}\n` +
+            `插件版本：${VERSION}。\n` +
             `实际进度 ${percent.toFixed(1)}%，时间基准 ${expected.toFixed(1)}%；剩余 ${remaining} 秒。\n` +
             (verdict.detail ? `${verdict.detail}\n` : '') +
             '总时长 120 秒；25% 对应剩余 1分30秒，50% 对应剩余 1分钟。\n' +
