@@ -2,7 +2,7 @@
 // @name         MWI 迷宫时间进度提醒
 // @name:en      MWI Labyrinth Pace Reminder
 // @namespace    local.codex.mwi.labyrinth-pace-reminder
-// @version      20261211.0.10.1
+// @version      20261211.0.10.2
 // @description  按两分钟总时长比较迷宫实际进度与时间进度，以红黄绿提示落后、持平或领先，不使用胜率。
 // @match        https://www.milkywayidle.com/*
 // @match        https://test.milkywayidle.com/*
@@ -22,6 +22,7 @@
     const PREFIX = 'mwi-labyrinth-pace';
     const STATE_ATTRIBUTE = `data-${PREFIX}`;
     const TOTAL_SECONDS = 120;
+    const START_GRACE_SECONDS = 10;
     // The native percentage and countdown are rounded independently.
     const EVEN_TOLERANCE_SECONDS = 2;
     const selector = (component, name) => `[class*="${component}_${name}__"]`;
@@ -78,16 +79,18 @@
             ? precisePercent : displayedPercent;
         const elapsed = TOTAL_SECONDS - remaining;
         const delta = TOTAL_SECONDS * percent / 100 - elapsed;
-        const state = delta > EVEN_TOLERANCE_SECONDS ? 'ahead'
+        const isGracePeriod = elapsed < START_GRACE_SECONDS;
+        const state = isGracePeriod ? 'even' : delta > EVEN_TOLERANCE_SECONDS ? 'ahead'
             : delta < -EVEN_TOLERANCE_SECONDS ? 'behind' : 'even';
-        const conclusion = state === 'ahead' ? '绿色 · 进度领先'
+        const conclusion = isGracePeriod ? '黄色 · 前10秒宽容期'
+            : state === 'ahead' ? '绿色 · 进度领先'
             : state === 'behind' ? '红色 · 进度落后' : '黄色 · 进度接近基准';
         const difference = `${delta < 0 ? '落后' : '领先'} ${Math.abs(delta).toFixed(1)} 秒`;
         const expected = elapsed / TOTAL_SECONDS * 100;
         const description = `${conclusion}（${difference}）\n` +
             `实际进度 ${percent.toFixed(1)}%，时间基准 ${expected.toFixed(1)}%；剩余 ${remaining} 秒。\n` +
             '总时长 120 秒；25% 对应剩余 1分30秒，50% 对应剩余 1分钟。\n' +
-            '领先超过 2 秒为绿，落后超过 2 秒为红，其余为黄。不使用胜率，不预测最终结果。';
+            '已用时不足 10 秒固定为黄；满 10 秒后领先超过 2 秒为绿，落后超过 2 秒为红，其余为黄。不使用胜率，不预测最终结果。';
         return { state, description };
     }
 
