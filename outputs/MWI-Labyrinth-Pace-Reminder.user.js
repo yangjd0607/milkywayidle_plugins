@@ -2,14 +2,16 @@
 // @name         MWI 迷宫时间进度提醒
 // @name:en      MWI Labyrinth Pace Reminder
 // @namespace    local.codex.mwi.labyrinth-pace-reminder
-// @version      20261211.0.10.8
-// @description  迷宫以时间与完成进度为主判断，战斗血量只作辅助；前10秒且进度低于20%时黄色，不设固定临近结束门槛。
+// @version      20261211.0.10.9
+// @description  迷宫以时间与进度为主、血量为辅，从常驻游戏状态实时读取，切换迷宫与房间不依赖可见血条。
 // @match        https://www.milkywayidle.com/*
 // @match        https://test.milkywayidle.com/*
 // @match        https://www.milkywayidlecn.com/*
 // @match        https://test.milkywayidlecn.com/*
 // @run-at       document-idle
 // @grant        none
+// @sandbox      raw
+// @inject-into  page
 // @noframes
 // @updateURL    https://raw.githubusercontent.com/yangjd0607/milkywayidle_plugins/master/outputs/MWI-Labyrinth-Pace-Reminder.user.js
 // @downloadURL  https://raw.githubusercontent.com/yangjd0607/milkywayidle_plugins/master/outputs/MWI-Labyrinth-Pace-Reminder.user.js
@@ -20,7 +22,7 @@
     'use strict';
 
     const PREFIX = 'mwi-labyrinth-pace';
-    const VERSION = '20261211.0.10.8';
+    const VERSION = '20261211.0.10.9';
     const STATE_ATTRIBUTE = `data-${PREFIX}`;
     const TOTAL_SECONDS = 120;
     const START_GRACE_SECONDS = 10;
@@ -33,6 +35,9 @@
     const TEXT = selector('ProgressBar', 'text');
     const marked = new Map();
     let pendingFrame = null;
+    let ownerRoot = null;
+    let ownerPath = null;
+    let stateSource = '';
 
     if (document.getElementById(`${PREFIX}-style`)) return;
     const style = document.createElement('style');
@@ -63,26 +68,93 @@
     const finiteNumber = value => typeof value === 'number' && Number.isFinite(value);
     const positiveNumber = value => finiteNumber(value) && value > 0;
 
+    function isGameState(state) {
+        return state && Object.hasOwn(state, 'characterLabyrinth') &&
+            Object.hasOwn(state, 'labyrinthRoomProgress') && Object.hasOwn(state, 'battlePlayers');
+    }
+
+    function reactProperty(node, prefixes) {
+        const host = node?.wrappedJSObject || node;
+        if (!host) return null;
+        const key = Object.getOwnPropertyNames(host).find(name => prefixes.some(prefix => name.startsWith(prefix)));
+        return key ? host[key] : null;
+    }
+
+    function currentReactRoot() {
+        const element = document.getElementById('root');
+        const host = element?.wrappedJSObject || element;
+        if (!host) return null;
+        const legacy = host._reactRootContainer;
+        const root = legacy?._internalRoot || legacy;
+        if (root?.current) return root;
+        const container = reactProperty(host, ['__reactContainer$']);
+        if (container?.stateNode?.current) return container.stateNode;
+        return container?.current ? container : null;
+    }
+
+    function readRootGameState() {
+        const root = currentReactRoot();
+        if (!root?.current) {
+            ownerRoot = null;
+            ownerPath = null;
+            return null;
+        }
+        if (ownerRoot !== root) {
+            ownerRoot = root;
+            ownerPath = null;
+        }
+        // Cache only the route to the persistent component, never its state or
+        // HP. Follow root.current anew and read instance.state on every refresh.
+        if (ownerPath !== null) {
+            let fiber = root.current;
+            for (const index of ownerPath) {
+                fiber = fiber?.child;
+                for (let i = 0; fiber && i < index; i++) fiber = fiber.sibling;
+            }
+            const state = fiber?.stateNode?.state;
+            if (isGameState(state)) return state;
+            ownerPath = null;
+        }
+        const queue = [{ fiber: root.current, path: [] }];
+        for (let i = 0; i < queue.length && i < 5000; i++) {
+            const { fiber, path } = queue[i];
+            const state = fiber.stateNode?.state;
+            if (isGameState(state)) {
+                ownerPath = path;
+                return state;
+            }
+            let index = 0;
+            for (let child = fiber.child; child && queue.length < 5000; child = child.sibling) {
+                queue.push({ fiber: child, path: [...path, index++] });
+            }
+        }
+        return null;
+    }
+
     function readGameState(bar) {
-        // Read the owning game component's current state. Do not read a stale
-        // alternate fiber's memoizedProps, mutate state, or invoke game handlers.
-        const key = Object.keys(bar).find(name =>
-            name.startsWith('__reactFiber$') || name.startsWith('__reactInternalInstance$'));
-        let fiber = key ? bar[key] : null;
+        const rootState = readRootGameState();
+        if (rootState) {
+            stateSource = '游戏当前根树的常驻状态（与迷宫／房间tab无关）';
+            return rootState;
+        }
+        // The always-mounted Header is a secondary live source. Neither this
+        // fallback nor the root reader consults tab-specific DOM or saved HP.
+        let fiber = reactProperty(bar, ['__reactFiber$', '__reactInternalInstance$']);
         let headerContext = null;
         for (let depth = 0; fiber && depth < 80; depth++, fiber = fiber.return) {
             const instance = fiber.stateNode;
             const state = instance?.state;
-            if (state && Object.hasOwn(state, 'characterLabyrinth') &&
-                Object.hasOwn(state, 'labyrinthRoomProgress') && Object.hasOwn(state, 'battlePlayers')) return state;
+            if (isGameState(state)) {
+                stateSource = '常驻游戏组件当前状态';
+                return state;
+            }
             const props = instance?.props;
             if (props?.character && Object.hasOwn(props, 'characterLabyrinth') &&
                 Object.hasOwn(props, 'labyrinthRoomProgress') && Object.hasOwn(props, 'labyrinthBattleMonsters')) {
                 headerContext = props;
             }
         }
-        // The native Header already receives the current room and own combat
-        // unit. It remains useful if the higher game component cannot be read.
+        stateSource = headerContext ? '常驻顶栏组件当前数据' : '游戏实时状态尚未就绪';
         return headerContext;
     }
 
@@ -103,6 +175,10 @@
     function readRoom(state) {
         const labyrinth = state?.characterLabyrinth;
         if (!labyrinth?.isActive) return null;
+        if (state.labyrinthRoomProgress) return { kind: 'skilling' };
+        if (Array.isArray(state.labyrinthBattleMonsters) && state.labyrinthBattleMonsters.length) {
+            return { kind: 'combat' };
+        }
         const path = parseData(labyrinth.pathData);
         const position = Array.isArray(path) ? path[0] : null;
         const rooms = parseData(labyrinth.roomData);
@@ -136,6 +212,7 @@
     function readStateCombatHealth(state) {
         const enemies = state?.labyrinthBattleMonsters;
         const player = state?.battlePlayers?.find(unit => unit?.character?.id === state.character?.id) ||
+            (state?.combatUnitInBattle?.character?.id === state?.character?.id ? state?.combatUnitInBattle : null) ||
             (state?.combatUnit?.character?.id === state?.character?.id ? state?.combatUnit : null);
         const own = readHealth(player);
         if (!own || !Array.isArray(enemies) || !enemies.length) return null;
@@ -147,53 +224,7 @@
             enemy.current += health.current;
             enemy.maximum += health.maximum;
         }
-        return { own, enemy, leftCombat: !!player.leftCombat, source: '游戏当前React数据' };
-    }
-
-    function readNativeHealth(unit) {
-        // HP and MP have separate native components. Never parse all unit text.
-        const label = unit.querySelector(`${selector('HitpointsBar', 'hitpointsBar')} ${selector('HitpointsBar', 'hpValue')}`);
-        const match = /^\s*(\d[\d,，\s\u00a0\u202f]*(?:\.\d+)?)\s*\/\s*(\d[\d,，\s\u00a0\u202f]*(?:\.\d+)?)\s*$/.exec(label?.textContent || '');
-        if (!match) return null; // Abbreviations or unreadable HP are unknown.
-        const current = Number(match[1].replace(/[,，\s\u00a0\u202f]/g, ''));
-        const maximum = Number(match[2].replace(/[,，\s\u00a0\u202f]/g, ''));
-        if (!finiteNumber(current) || !positiveNumber(maximum) || current < 0 || current > maximum) return null;
-        return { current, maximum };
-    }
-
-    function readNativeCombat(bar, percent, remaining, gameState) {
-        const title = bar.closest(CURRENT_ACTION)?.querySelector(selector('Header', 'displayName'))?.textContent || '';
-        const heading = /^\s*(?:迷宫|迷宮|Labyrinth)\s*[-–—]\s*(.*?)\s+Lv\.?\s*\d+/i.exec(title);
-        if (!heading) return null;
-        const enemyName = heading[1].trim();
-        const panels = document.querySelectorAll(`${selector('LabyrinthPanel', 'combatRoomContent')} ${selector('BattlePanel', 'battlePanel')}`);
-        const candidates = [];
-        for (const panel of panels) {
-            if (!panel.getClientRects().length || getComputedStyle(panel).visibility === 'hidden') continue;
-            const time = panel.querySelector(selector('BattlePanel', 'timeRemaining'))?.textContent || '';
-            const panelRemaining = parseRemainingSeconds(time.replace(/^[^\d]*/, ''));
-            if (panelRemaining === null || Math.abs(panelRemaining - remaining) > 1) continue;
-            const players = [...panel.querySelectorAll(`${selector('BattlePanel', 'playersArea')} ${selector('CombatUnit', 'combatUnit')}`)];
-            const enemies = [...panel.querySelectorAll(`${selector('BattlePanel', 'monstersArea')} ${selector('CombatUnit', 'combatUnit')}`)];
-            // Labyrinth rooms are solo. Refuse ambiguous party/player selection.
-            if (players.length !== 1 || !enemies.length) continue;
-            const playerName = players[0].querySelector(selector('CombatUnit', 'name'))?.textContent?.trim();
-            if (!playerName || (gameState?.character?.name && gameState.character.name !== playerName)) continue;
-            const names = enemies.map(unit => unit.querySelector(selector('CombatUnit', 'name'))?.textContent?.trim());
-            if (!names.includes(enemyName)) continue;
-            const own = readNativeHealth(players[0]);
-            const healths = enemies.map(readNativeHealth);
-            if (!own || healths.some(health => !health)) continue;
-            const enemy = healths.reduce((total, health) => ({
-                current: total.current + health.current, maximum: total.maximum + health.maximum
-            }), { current: 0, maximum: 0 });
-            if (Math.abs((1 - enemy.current / enemy.maximum) * 100 - percent) > 1) continue;
-            candidates.push({
-                room: { kind: 'combat' },
-                health: { own, enemy, leftCombat: false, source: '原生迷宫房间生命值数字（已核对敌人、进度和倒计时）' }
-            });
-        }
-        return candidates.length === 1 ? candidates[0] : null;
+        return { own, enemy, leftCombat: !!player.leftCombat, source: stateSource };
     }
 
     function combatVerdict(snapshot, pace, percent) {
@@ -202,7 +233,7 @@
         if (pace.state === 'behind') {
             return { state: 'behind', reason: '战斗房 · 进度落后时间基准', detail: pace.detail };
         }
-        if (!snapshot) return { state: 'even', reason: '战斗房 · 未读到敌我血量；可打开“房间”页显示原生血条' };
+        if (!snapshot) return { state: 'even', reason: '战斗房 · 游戏实时血量尚未就绪，不依赖当前tab' };
         const { own, enemy } = snapshot;
         if (Math.abs((1 - enemy.current / enemy.maximum) * 100 - percent) > 1) {
             return { state: 'even', reason: '战斗房 · 等待进度条与敌方血量同步' };
@@ -242,16 +273,8 @@
             ? precisePercent : displayedPercent;
         const elapsed = TOTAL_SECONDS - remaining;
         const state = readGameState(bar);
-        let room = readRoom(state) || readHeaderSkillingRoom(bar);
-        let combatHealth = room?.kind === 'combat' ? readStateCombatHealth(state) : null;
-        if (room?.kind !== 'skilling' && (!combatHealth ||
-            Math.abs((1 - combatHealth.enemy.current / combatHealth.enemy.maximum) * 100 - percent) > 1)) {
-            const nativeCombat = readNativeCombat(bar, percent, remaining, state);
-            if (nativeCombat) {
-                room = nativeCombat.room;
-                combatHealth = nativeCombat.health;
-            }
-        }
+        const room = readRoom(state) || readHeaderSkillingRoom(bar);
+        const combatHealth = room?.kind === 'combat' ? readStateCombatHealth(state) : null;
         const pace = paceVerdict(percent, elapsed);
         let verdict;
         if (room) {
@@ -264,7 +287,7 @@
                 verdict = combatVerdict(combatHealth, pace, percent);
             }
         } else {
-            verdict = { state: 'even', reason: '未确认房间数据；战斗可打开“房间”页显示原生血条' };
+            verdict = { state: 'even', reason: '游戏实时房间状态尚未就绪' };
         }
         const isGracePeriod = elapsed < START_GRACE_SECONDS && percent < START_GRACE_PROGRESS_PERCENT;
         const color = isGracePeriod ? 'even' : verdict.state;
