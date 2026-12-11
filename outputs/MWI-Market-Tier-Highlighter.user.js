@@ -2,7 +2,7 @@
 // @name         MWI 市场最优档与限价提示
 // @name:en      MWI Market Tier & Price Limit Highlighter
 // @namespace    local.codex.mwi.market-tier-highlighter
-// @version      20261210.0.10.20
+// @version      20261211.0.10.21
 // @description  只读显示买卖建议价、成交风险和数量价格分组配色，不自动填价或交易。
 // @match        https://www.milkywayidle.com/*
 // @match        https://test.milkywayidle.com/*
@@ -330,7 +330,12 @@
             const raw = useBook ? orders[index]?.price : null;
             return !dom?.exact && validPrice(raw) ? { value: raw, exact: true, text: priceText(raw) } : resolveQuote(dom, level);
         });
-        return { rows, quotes };
+        // A rendered native table with an empty tbody is a loaded empty side.
+        // Hidden/separator/unreadable rows and a conflicting nonempty book are
+        // not evidence of emptiness. Never reuse its stale first quote.
+        const blank = table.tBodies.length > 0 && [...table.tBodies].every(body => body.rows.length === 0);
+        const empty = blank && (!orders || Array.isArray(orders) && orders.length === 0);
+        return { rows, quotes, empty, blank };
     }
 
     function updateTable(table, info, source, bounds, touched) {
@@ -352,7 +357,7 @@
         const palette = QUANTITY_GROUP_COLORS;
         ranked.forEach(([, group], index) => {
             group.rank = index;
-            group.best = index === 0 && bestKnown && !group.outside;
+            group.best = index === 0 && bestKnown && !!bounds && group.quote.exact && !group.outside;
             group.color = index === 0 && !group.best ? '#b4bdcf' : palette[index] ||
                 `hsl(${((index - palette.length) * 137.508 + 15) % 360} 80% 76%)`;
         });
@@ -430,21 +435,27 @@
     function marketContext(panel, tables, source, bounds) {
         function topQuote(side) {
             const entry = tables.find(entry => entry.info.side === side);
-            if (!entry) return null;
-            const { quotes } = readTable(entry.table, entry.info, source);
+            const orders = source?.book.orderBooks?.[source.level]?.[side];
+            if (!entry) {
+                const value = orders?.[0]?.price;
+                return { quote: validPrice(value) ? { value, exact: true, text: priceText(value) } : null,
+                    empty: Array.isArray(orders) && orders.length === 0 };
+            }
+            const { quotes, empty, blank } = readTable(entry.table, entry.info, source);
+            if (empty || blank) return { quote: null, empty };
             if (quotes.length && quotes.every(quote => quote?.exact)) {
-                return quotes.reduce((a, b) => (side === 'asks' ? b.value < a.value : b.value > a.value) ? b : a);
+                return { quote: quotes.reduce((a, b) => (side === 'asks' ? b.value < a.value : b.value > a.value) ? b : a), empty: false };
             }
             // Reading the native first quote does not require a 1:1 DOM row
             // count (other plugins can add rows or separators).
-            const raw = source?.book.orderBooks?.[source.level]?.[side]?.[0]?.price;
-            if (validPrice(raw)) return { value: raw, exact: true, text: priceText(raw) };
-            return quotes[0] || null;
+            const raw = orders?.[0]?.price;
+            if (validPrice(raw)) return { quote: { value: raw, exact: true, text: priceText(raw) }, empty: false };
+            return { quote: quotes[0] || null, empty: false };
         }
         const level = selectedLevel(panel, source);
         const ask = topQuote('asks');
         const bid = topQuote('bids');
-        return { level, ask, bid, bounds };
+        return { level, ask: ask.quote, bid: bid.quote, askEmpty: ask.empty, bidEmpty: bid.empty, bounds };
     }
 
     function adviceContext(context, isSell) {
@@ -453,7 +464,10 @@
         let price = null;
         let stepPrice = null;
         let reason = '';
-        if (!base) reason = isSell ? tr('未读取到卖一数值', 'Lowest ask number could not be read') : tr('未读取到买一数值', 'Highest bid number could not be read');
+        if (isSell ? context.askEmpty : context.bidEmpty) reason = isSell ?
+            tr('当前无卖单，不推测建议卖价', 'No asks; no suggested sell price') :
+            tr('当前无买单，不推测建议买价', 'No bids; no suggested buy price');
+        else if (!base) reason = isSell ? tr('未读取到卖一数值', 'Lowest ask number could not be read') : tr('未读取到买一数值', 'Highest bid number could not be read');
         else if (!base.exact) reason = tr('盘口缩写无法唯一还原到合法档位', 'Book abbreviation does not identify one legal price tier');
         else if (level === null && base.value >= 100) reason = tr('未识别强化等级，暂不推测档距', 'Enhancement level unavailable; tick size is unknown');
         else {
@@ -470,35 +484,51 @@
         return { ...context, price, stepPrice, reason };
     }
 
-    function priceRelation(price, ask, bid, bounds, isSell = true) {
+    function priceRelation(price, context, isSell = true) {
+        const { ask, bid, askEmpty, bidEmpty, bounds } = context;
         if (!validPrice(price)) return { tone: 'limit', brief: tr('价格未读取', 'Price unavailable'), text: tr('未读取到当前填写价格', 'Current price not readable') };
         if (!bounds) return { tone: 'limit', brief: tr('区间未读取', 'Range unavailable'), text: tr('成交区间未读取，暂不判断成交方式', 'Tradable range unavailable; execution status not assessed') };
-        if (bounds && (price < bounds.min || price > bounds.max)) return { tone: 'other', brief: tr('成交区间外', 'Outside range'), text:
+        if (price < bounds.min || price > bounds.max) return { tone: 'other', brief: tr('成交区间外', 'Outside range'), text:
             tr('区间外可挂单，但会受边界限制或等待区间移动', 'Outside-range listing; band limits or delayed execution apply') };
-        if (!isSell) {
-            if (!ask?.exact) return { tone: 'limit', brief: tr('卖一未确认', 'Ask unavailable'), text: tr('缺少精确左一价，无法确认买单成交方式', 'Exact lowest ask unavailable; buy execution unknown') };
-            // An outside ask only makes execution uncertain when this buy crosses it.
-            if (price >= ask.value && (ask.value < bounds.min || ask.value > bounds.max)) return { tone: 'limit', brief: tr('卖一在区间外', 'Ask outside range'), text: tr('左一在成交区间外，不能仅按报价判断即时成交', 'Lowest ask is outside the tradable range; execution is uncertain') };
-            if (price >= ask.value) return { tone: 'other', brief: tr('可能直接成交', 'May execute immediately'), text: tr('买价等于或高于左一（卖一），可能直接成交', 'Buy price equals or exceeds the lowest ask; may execute immediately') };
-            if (!bid?.exact) return { tone: 'limit', brief: tr('买一未确认', 'Bid unavailable'), text: tr('缺少精确右一价，无法确认是否同价排队', 'Exact highest bid unavailable; same-price queue status unknown') };
-            if (price === bid.value) return { tone: 'limit', brief: tr('同价排队', 'Same-price queue'), text: tr('买价等于右一（买一），低于左一，同价排队', 'Buy price equals the highest bid and is below the lowest ask; same-price queue') };
-            if (price < bid.value) return { tone: 'limit', brief: tr('低于买一', 'Below highest bid'), text: tr('买价低于右一（买一），价格不占优', 'Buy price is below the highest bid; less competitive buy price') };
-            return { tone: 'best', brief: tr('优于买一', 'Better than highest bid'), text: tr('买价高于右一（买一），低于左一（卖一）', 'Buy price is above the highest bid and below the lowest ask') };
+
+        // Both sides use the same priority: band, execution risk, then queue rank.
+        // A confirmed empty side is different from an unreadable or absent quote.
+        const opposite = isSell ? bid : ask;
+        const oppositeEmpty = isSell ? bidEmpty : askEmpty;
+        const own = isSell ? ask : bid;
+        const ownEmpty = isSell ? askEmpty : bidEmpty;
+        if (opposite?.exact) {
+            const crosses = isSell ? price <= opposite.value : price >= opposite.value;
+            if (crosses) {
+                if (opposite.value < bounds.min || opposite.value > bounds.max) return {
+                    tone: 'limit', brief: isSell ? tr('买一在区间外', 'Bid outside range') : tr('卖一在区间外', 'Ask outside range'),
+                    text: tr('价格已跨及区间外的对侧报价，不能仅按报价判断即时成交', 'Price crosses an outside-range counterquote; immediate execution is uncertain') };
+                return { tone: 'other', brief: tr('可能直接成交', 'May execute immediately'), text: isSell ?
+                    tr('卖价等于或低于右一（买一），可能直接成交', 'Sell price equals or falls below the highest bid; may execute immediately') :
+                    tr('买价等于或高于左一（卖一），可能直接成交', 'Buy price equals or exceeds the lowest ask; may execute immediately') };
+            }
+        } else if (!oppositeEmpty) return { tone: 'limit',
+            brief: isSell ? tr('买一未确认', 'Bid unavailable') : tr('卖一未确认', 'Ask unavailable'), text: isSell ?
+                tr('买一未读取或精确值未确认，不能当作无买单', 'Highest bid unreadable or inexact; cannot assume no bids') :
+                tr('卖一未读取或精确值未确认，不能当作无卖单', 'Lowest ask unreadable or inexact; cannot assume no asks') };
+
+        const safety = oppositeEmpty ? (isSell ? tr('当前无买单', 'No bids currently') : tr('当前无卖单', 'No asks currently')) :
+            (isSell ? tr('高于右一（买一）', 'Above the highest bid') : tr('低于左一（卖一）', 'Below the lowest ask'));
+        if (own?.exact) {
+            if (price === own.value) return { tone: 'limit', brief: tr('同价排队', 'Same-price queue'), text:
+                `${isSell ? tr('等于左一（卖一）', 'Equals the lowest ask') : tr('等于右一（买一）', 'Equals the highest bid')}；${safety}` };
+            const better = isSell ? price < own.value : price > own.value;
+            return { tone: better ? 'best' : 'limit', brief: isSell ?
+                (better ? tr('优于卖一', 'Better than lowest ask') : tr('高于卖一', 'Above lowest ask')) :
+                (better ? tr('优于买一', 'Better than highest bid') : tr('低于买一', 'Below highest bid')),
+                text: `${isSell ? (better ? tr('低于左一（卖一）', 'Below the lowest ask') : tr('高于左一（卖一），价格不占优', 'Above the lowest ask; less competitive')) :
+                    (better ? tr('高于右一（买一）', 'Above the highest bid') : tr('低于右一（买一），价格不占优', 'Below the highest bid; less competitive'))}；${safety}` };
         }
-        if (bid?.exact && price <= bid.value && (!bounds || bid.value >= bounds.min && bid.value <= bounds.max)) {
-            return { tone: 'other', brief: tr('可能直接成交', 'May execute immediately'), text: price === bid.value ? tr('等于右一（买一），可能直接成交', 'Equals the highest bid; may execute immediately') :
-                tr('低于右一（买一），可能直接成交', 'Below the highest bid; may execute immediately') };
-        }
-        if (!bid?.exact) return { tone: 'limit', brief: tr('买一未确认', 'Bid unavailable'), text: tr('缺少精确右一价，无法确认是否会直接成交', 'Exact highest bid unavailable; execution status unknown') };
-        // A bid below the band cannot cross an in-range sell; still compare the ask.
-        if (price <= bid.value && (bid.value < bounds.min || bid.value > bounds.max)) return { tone: 'limit', brief: tr('买一在区间外', 'Bid outside range'), text:
-            tr('右一在成交区间外，不能仅按报价判断即时成交', 'Highest bid is outside the tradable range; execution is uncertain') };
-        if (!ask?.exact) return { tone: 'limit', brief: tr('卖一未确认', 'Ask unavailable'), text: tr('缺少精确左一价，无法确认卖价是否更优', 'Exact lowest ask unavailable; sell-price competitiveness unknown') };
-        if (price < ask.value) return { tone: 'best', brief: tr('优于卖一', 'Better than lowest ask'), text:
-            tr('低于左一（卖一），高于右一（买一）', 'Below the lowest ask and above the highest bid') };
-        if (price === ask.value) return { tone: 'limit', brief: tr('同价排队', 'Same-price queue'), text:
-            tr('等于左一（卖一），高于右一（买一），同价排队', 'Equals the lowest ask and exceeds the highest bid; queues at the same price') };
-        return { tone: 'limit', brief: tr('高于卖一', 'Above lowest ask'), text: tr('高于左一（卖一），卖价不占优', 'Above the lowest ask; less competitive sell price') };
+        if (ownEmpty) return { tone: 'best', brief: isSell ? tr('首个卖单', 'First ask') : tr('首个买单', 'First bid'), text:
+            `${isSell ? tr('当前无卖单，此价将成为首个卖价', 'No asks; this would be the first ask') : tr('当前无买单，此价将成为首个买价', 'No bids; this would be the first bid')}；${safety}` };
+        return { tone: 'limit', brief: isSell ? tr('卖一未确认', 'Ask unavailable') : tr('买一未确认', 'Bid unavailable'), text: isSell ?
+            tr('卖一未读取或精确值未确认，无法比较卖单优先级', 'Lowest ask unreadable or inexact; sell priority unknown') :
+            tr('买一未读取或精确值未确认，无法比较买单优先级', 'Highest bid unreadable or inexact; buy priority unknown') };
     }
 
     function listingModal(isSell) {
@@ -531,7 +561,7 @@
         const fullBest = exactNumber(pageText(modal.querySelector(selector('bestPrice'))));
         const side = isSell ? 'ask' : 'bid';
         if (!source || level === null || level === context.level) return fullBest === null ? context :
-            { ...context, [side]: { value: fullBest, exact: true, text: priceText(fullBest) } };
+            { ...context, [side]: { value: fullBest, exact: true, text: priceText(fullBest) }, [`${side}Empty`]: false };
         const quote = side => {
             const value = source.book.orderBooks?.[level]?.[side]?.[0]?.price;
             return validPrice(value) ? { value, exact: true, text: priceText(value) } : null;
@@ -539,6 +569,9 @@
         const min = source.book.priceBandMins?.[level];
         const max = source.book.priceBandMaxs?.[level];
         return { ...context, level, ask: quote('asks'), bid: quote('bids'),
+            askEmpty: Array.isArray(source.book.orderBooks?.[level]?.asks) && source.book.orderBooks[level].asks.length === 0,
+            bidEmpty: Array.isArray(source.book.orderBooks?.[level]?.bids) && source.book.orderBooks[level].bids.length === 0,
+            ...(fullBest === null ? {} : { [side]: { value: fullBest, exact: true, text: priceText(fullBest) }, [`${side}Empty`]: false }),
             bounds: validPrice(min) && validPrice(max) && min <= max ? { min, max } : null,
             price: null, stepPrice: null, reason: '' };
     }
@@ -596,11 +629,15 @@
             else host.appendChild(element);
         }
         const price = quote?.exact ? quote.value : null;
-        const relation = !modal && !quote ? { tone: 'limit', brief: tr('暂无法计算', 'Unavailable'), text: context.reason || tr('未读取到卖一数值', 'Lowest ask number not readable') } :
-            priceRelation(price, context.ask, context.bid, context.bounds, isSell);
+        const relation = !modal && !quote ? { tone: 'limit', brief: (isSell ? context.askEmpty : context.bidEmpty) ?
+            (isSell ? tr('无卖单参考', 'No ask reference') : tr('无买单参考', 'No bid reference')) : tr('暂无法计算', 'Unavailable'),
+            text: context.reason || (isSell ? tr('未读取到卖一数值', 'Lowest ask number not readable') : tr('未读取到买一数值', 'Highest bid number not readable')) } :
+            priceRelation(price, context, isSell);
         const label = quote ? (quote.exact ? priceText(quote.value) : quote.text) : '—';
-        const ask = context.ask ? (context.ask.exact ? priceText(context.ask.value) : context.ask.text) : '—';
-        const bid = context.bid ? (context.bid.exact ? priceText(context.bid.value) : context.bid.text) : '—';
+        const ask = context.ask ? (context.ask.exact ? priceText(context.ask.value) : context.ask.text) :
+            (context.askEmpty ? tr('无卖单', 'No asks') : tr('未确认', 'Unconfirmed'));
+        const bid = context.bid ? (context.bid.exact ? priceText(context.bid.value) : context.bid.text) :
+            (context.bidEmpty ? tr('无买单', 'No bids') : tr('未确认', 'Unconfirmed'));
         const labelName = modal ? (isSell ? tr('卖价', 'Sell price') : tr('买价', 'Buy price')) :
             (isSell ? tr('建议卖价', 'Suggested sell price') : tr('建议买价', 'Suggested buy price'));
         const base = isSell ? context.ask : context.bid;
