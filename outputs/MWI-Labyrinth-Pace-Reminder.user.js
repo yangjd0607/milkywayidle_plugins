@@ -2,7 +2,7 @@
 // @name         MWI 迷宫时间进度提醒
 // @name:en      MWI Labyrinth Pace Reminder
 // @namespace    local.codex.mwi.labyrinth-pace-reminder
-// @version      20261211.0.10.10
+// @version      20261211.0.10.11
 // @description  迷宫以时间与进度为主、血量为辅，从常驻游戏状态实时读取，切换迷宫与房间不依赖可见血条。
 // @match        https://www.milkywayidle.com/*
 // @match        https://test.milkywayidle.com/*
@@ -22,12 +22,12 @@
     'use strict';
 
     const PREFIX = 'mwi-labyrinth-pace';
-    const VERSION = '20261211.0.10.10';
+    const VERSION = '20261211.0.10.11';
     const STATE_ATTRIBUTE = `data-${PREFIX}`;
     const TOTAL_SECONDS = 120;
     const START_GRACE_SECONDS = 10;
     const START_GRACE_PROGRESS_PERCENT = 20;
-    const PACE_TOLERANCE_SECONDS = 2;
+    const PACE_TOLERANCE_SECONDS = 5;
     const ENHANCING_WARNING_REMAINING_SECONDS = 70;
     const ENHANCING_WARNING_PROGRESS_PERCENT = 60;
     const selector = (component, name) => `[class*="${component}_${name}__"]`;
@@ -204,7 +204,7 @@
         return {
             state, reason,
             detail: `相对时间基准${delta < 0 ? '落后' : '领先'} ${Math.abs(delta).toFixed(1)} 秒；` +
-                '领先超过2秒为绿，落后超过2秒为红，其余为黄。'
+                `领先超过${PACE_TOLERANCE_SECONDS}秒为绿，落后超过${PACE_TOLERANCE_SECONDS}秒为红，其余为黄。`
         };
     }
 
