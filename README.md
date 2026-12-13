@@ -2,13 +2,15 @@
 
 ## 迷宫时间进度提醒
 
-当前版本：**20261211.0.10.9**。
+当前版本：**20261211.0.10.10**。
 
 **[点击安装 / 订阅自动更新](https://raw.githubusercontent.com/yangjd0607/milkywayidle_plugins/master/outputs/MWI-Labyrinth-Pace-Reminder.user.js)**
 
 镜像：[jsDelivr](https://cdn.jsdelivr.net/gh/yangjd0607/milkywayidle_plugins@master/outputs/MWI-Labyrinth-Pace-Reminder.user.js) · [Fastly](https://fastly.jsdelivr.net/gh/yangjd0607/milkywayidle_plugins@master/outputs/MWI-Labyrinth-Pace-Reminder.user.js)。镜像可能缓存旧版，自动更新仍走固定GitHub Raw地址。
 
 按用户要求恢复首版简单规则：总时长120秒，领先>2秒绿、落后>2秒红、其余黄。开局仅已用时<10秒且完成度<20%时固定黄，达到20%或10秒即正常判断，不使用胜率。
+
+强化房新增优先规则：**剩余时间<1分10秒且完成度<60%时直接红色**。恰好70秒或60%不触发此新增规则，其他生活房不适用。
 
 战斗以时间／完成进度为主、当前HP为辅：时间落后优先红，血量高也不能覆盖；时间领先且HP比例不低于敌方绿，HP比例落后仅降黄；时间接近基准且HP落后红，否则黄。没有固定“最后10秒必红”，例子一律由通用120秒公式计算。结束后只清理提示，不对倒下／离场判色，无秒伤、趋势和预测。从游戏当前React根树读取常驻实时战斗状态，迷宫／房间使用同一来源；不依赖房间血条是否显示，也不缓存旧HP。状态暂缺时黄并说明。
 

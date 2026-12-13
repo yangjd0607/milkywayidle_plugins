@@ -2,7 +2,7 @@
 // @name         MWI 迷宫时间进度提醒
 // @name:en      MWI Labyrinth Pace Reminder
 // @namespace    local.codex.mwi.labyrinth-pace-reminder
-// @version      20261211.0.10.9
+// @version      20261211.0.10.10
 // @description  迷宫以时间与进度为主、血量为辅，从常驻游戏状态实时读取，切换迷宫与房间不依赖可见血条。
 // @match        https://www.milkywayidle.com/*
 // @match        https://test.milkywayidle.com/*
@@ -22,12 +22,14 @@
     'use strict';
 
     const PREFIX = 'mwi-labyrinth-pace';
-    const VERSION = '20261211.0.10.9';
+    const VERSION = '20261211.0.10.10';
     const STATE_ATTRIBUTE = `data-${PREFIX}`;
     const TOTAL_SECONDS = 120;
     const START_GRACE_SECONDS = 10;
     const START_GRACE_PROGRESS_PERCENT = 20;
     const PACE_TOLERANCE_SECONDS = 2;
+    const ENHANCING_WARNING_REMAINING_SECONDS = 70;
+    const ENHANCING_WARNING_PROGRESS_PERCENT = 60;
     const selector = (component, name) => `[class*="${component}_${name}__"]`;
     const CURRENT_ACTION = selector('Header', 'currentAction');
     const BAR = selector('ProgressBar', 'progressBar');
@@ -163,8 +165,12 @@
         // Exact native skill names, never a percentage or success-rate label.
         const skills = 'Milking|Foraging|Woodcutting|Cheesesmithing|Crafting|Tailoring|Cooking|Brewing|Alchemy|Enhancing|' +
             '挤奶|擠奶|采摘|採摘|伐木|奶酪锻造|奶酪鍛造|锻造|鍛造|制作|製作|缝纫|縫紉|烹饪|烹飪|冲泡|沖泡|炼金|煉金|强化|強化';
-        const pattern = new RegExp(`^\\s*(?:迷宫|迷宮|Labyrinth)\\s*[-–—]\\s*(?:${skills})\\s+Lv\\.?\\s*\\d+`, 'i');
-        return pattern.test(name) ? { kind: 'skilling', source: 'native-title' } : null;
+        const pattern = new RegExp(`^\\s*(?:迷宫|迷宮|Labyrinth)\\s*[-–—]\\s*(${skills})\\s+Lv\\.?\\s*\\d+`, 'i');
+        const match = pattern.exec(name);
+        return match ? {
+            kind: 'skilling', source: 'native-title',
+            skillHrid: /^(?:Enhancing|强化|強化)$/i.test(match[1]) ? '/skills/enhancing' : null
+        } : null;
     }
 
     function parseData(value) {
@@ -175,19 +181,19 @@
     function readRoom(state) {
         const labyrinth = state?.characterLabyrinth;
         if (!labyrinth?.isActive) return null;
-        if (state.labyrinthRoomProgress) return { kind: 'skilling' };
-        if (Array.isArray(state.labyrinthBattleMonsters) && state.labyrinthBattleMonsters.length) {
-            return { kind: 'combat' };
-        }
         const path = parseData(labyrinth.pathData);
         const position = Array.isArray(path) ? path[0] : null;
         const rooms = parseData(labyrinth.roomData);
         const room = position ? rooms?.[position.y]?.[position.x] : null;
+        if (state.labyrinthRoomProgress) return { kind: 'skilling', skillHrid: room?.skillHrid };
+        if (Array.isArray(state.labyrinthBattleMonsters) && state.labyrinthBattleMonsters.length) {
+            return { kind: 'combat' };
+        }
         if (!room || room.isCleared) return null;
         const kind = room.roomType === '/labyrinth_room_types/skilling' ? 'skilling'
             : room.roomType === '/labyrinth_room_types/combat' ? 'combat' : null;
         if (!kind) return null;
-        return { kind };
+        return { kind, skillHrid: room.skillHrid };
     }
 
     function paceVerdict(percent, elapsed) {
@@ -273,13 +279,23 @@
             ? precisePercent : displayedPercent;
         const elapsed = TOTAL_SECONDS - remaining;
         const state = readGameState(bar);
-        const room = readRoom(state) || readHeaderSkillingRoom(bar);
+        const headerRoom = readHeaderSkillingRoom(bar);
+        const room = readRoom(state) || headerRoom;
         const combatHealth = room?.kind === 'combat' ? readStateCombatHealth(state) : null;
         const pace = paceVerdict(percent, elapsed);
         let verdict;
         if (room) {
             if (room.kind === 'skilling') {
-                verdict = { ...pace, reason: `生活房 · ${pace.reason}` };
+                const skillHrid = room.skillHrid || headerRoom?.skillHrid;
+                if (skillHrid === '/skills/enhancing' &&
+                    remaining < ENHANCING_WARNING_REMAINING_SECONDS && percent < ENHANCING_WARNING_PROGRESS_PERCENT) {
+                    verdict = {
+                        state: 'behind', reason: '强化房 · 剩余不足1分10秒且进度低于60%',
+                        detail: '强化专用优先规则：剩余时间<70秒且完成度<60%时直接标红。'
+                    };
+                } else {
+                    verdict = { ...pace, reason: `生活房 · ${pace.reason}` };
+                }
             } else {
                 // Finished combat only releases our styles; it has no verdict.
                 if (percent >= 100 || combatHealth?.own.current === 0 ||
