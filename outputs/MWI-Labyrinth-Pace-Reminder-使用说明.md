@@ -1,6 +1,6 @@
 # MWI 迷宫时间进度提醒
 
-当前版本：**20261211.0.10.11**。
+当前版本：**20261221.0.10.12**。
 
 按用户要求恢复第一版的线性时间基准，增加开局宽容；战斗只比较当前敌我血量比例和时间，不再计算秒伤、击杀／生存时间，不采样、不保存历史、不等待观察。
 
@@ -10,7 +10,7 @@
 - [jsDelivr 镜像](https://cdn.jsdelivr.net/gh/yangjd0607/milkywayidle_plugins@master/outputs/MWI-Labyrinth-Pace-Reminder.user.js)
 - [Fastly 备用镜像](https://fastly.jsdelivr.net/gh/yangjd0607/milkywayidle_plugins@master/outputs/MWI-Labyrinth-Pace-Reminder.user.js)
 
-用Tampermonkey安装／更新同名脚本并刷新游戏，停用重复副本。可保留收益2、原版收益和市场插件。匹配国际服、国服及测试服网页。镜像可能缓存旧版，安装前核对版本；镜像安装后自动更新仍走固定GitHub Raw地址。
+用脚本管理器（桌面Tampermonkey或移动端Safari＋Addons等）安装／更新同名脚本并刷新游戏，停用重复副本。可保留收益2、原版收益和市场插件。匹配国际服、国服及测试服网页。镜像可能缓存旧版，安装前核对版本；镜像安装后自动更新仍走固定GitHub Raw地址。
 
 ## 开局宽容
 
@@ -89,7 +89,9 @@
 
 插件只记住找到该组件的路径；每次从新的 `root.current` 沿路径重新定位，不保存血量值、旧props、memoizedState或房间DOM快照。根节点或路径变化时重新查找。常驻游戏组件／Header的当前数据作为次级来源，仍不依赖当前显示哪个tab。
 
-读取兼容游戏公开运行时的 `_reactRootContainer` 和 `__reactContainer$` 入口、非枚举React属性以及Firefox的 `wrappedJSObject`。脚本明确使用页面上下文（Tampermonkey `@sandbox raw`、Violentmonkey `@inject-into page`），保持 `@grant none`，无新增游戏操作权限。
+读取兼容游戏公开运行时的 `_reactRootContainer` 和 `__reactContainer$` 入口、非枚举React属性以及Firefox的 `wrappedJSObject`。保留页面上下文声明（Tampermonkey `@sandbox raw`、Violentmonkey `@inject-into page`）和 `@grant none`，无新增游戏操作权限。
+
+`.12` 针对Safari＋Addons的执行环境增加页面启动兼容：不能只依靠管理器识别上述元数据，因为隔离环境可以读写DOM，却可能看不到游戏挂在DOM上的React属性。脚本现在先用临时script节点在网页上下文运行同一份实现，通过DOM属性回执确认已执行后移除启动节点；未确认执行时仍保留管理器直接运行的回退。样式标记防止重复启用观察器，不新增血量桥接、旧值缓存或游戏操作。提示中显示“页面上下文启动已确认”或“脚本管理器直接执行（页面启动未确认）”，并始终记录实时状态来源；未取得状态仍明确说明，不能把未就绪当成安全。
 
 已删除可见“房间”生命值DOM作为判色输入，因此切到地图不会因房间血条消失而丢失这个来源，也不使用上次看到的冻结HP。血量来自当前战斗玩家／敌人，仍核对敌方总HP与顶部进度是否同步。战斗结束只清理提示。
 
@@ -105,7 +107,9 @@
 
 ## 检查与最小手动确认
 
-已通过 `node --check outputs/MWI-Labyrinth-Pace-Reminder.user.js`。未连接登录后的游戏，尚未实测页面读取与颜色表现。
+已通过 `node --check outputs/MWI-Labyrinth-Pace-Reminder.user.js`。未连接登录后的游戏，尚未实测页面读取与颜色表现，包含Safari＋Addons真机运行。
+
+Safari＋Addons更新同名脚本并重新载入游戏后，在已有战斗观察：剩余50秒／进度49%应红；时间领先超过5秒且我方HP比例不低于敌方时应绿，前10秒且进度<20%仍黄。无需主动消耗、逃跑或交易。若仍持续黄，请提供当时剩余时间、完成度和敌我血量截图，以区分规则本身的黄色与读取失败。
 
 更新刷新后，在已有战斗中短时间来回切换“迷宫”与“房间”：悬停应保持常驻实时数据来源，我方／敌方HP在地图下仍随战斗更新，颜色不因tab本身变化；实际时间、进度或HP变化仍可能正常改变颜色。角色或战斗切换后不得串用旧值。
 

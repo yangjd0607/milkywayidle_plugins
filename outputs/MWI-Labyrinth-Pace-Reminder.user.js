@@ -2,8 +2,8 @@
 // @name         MWI 迷宫时间进度提醒
 // @name:en      MWI Labyrinth Pace Reminder
 // @namespace    local.codex.mwi.labyrinth-pace-reminder
-// @version      20261211.0.10.11
-// @description  迷宫以时间与进度为主、血量为辅，从常驻游戏状态实时读取，切换迷宫与房间不依赖可见血条。
+// @version      20261221.0.10.12
+// @description  迷宫以时间与进度为主、血量为辅，兼容移动端页面上下文，从常驻游戏状态实时读取。
 // @match        https://www.milkywayidle.com/*
 // @match        https://test.milkywayidle.com/*
 // @match        https://www.milkywayidlecn.com/*
@@ -18,11 +18,37 @@
 // @license      MIT
 // ==/UserScript==
 
-(() => {
+// Some mobile managers run @grant none scripts in an isolated content world
+// despite the page-context metadata. DOM is shared, but React expandos are not.
+// Launch the same implementation in the page itself; acknowledge execution via
+// a DOM attribute, not a cross-world JS property. No game data is transferred.
+((start) => {
+    'use strict';
+    const launcher = document.createElement('script');
+    const launcherId = `mwi-labyrinth-pace-launch-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    launcher.id = launcherId;
+    const nonce = document.querySelector('script[nonce]')?.nonce;
+    if (nonce) launcher.nonce = nonce;
+    launcher.textContent = `;(${start.toString()})(${JSON.stringify(launcherId)});`;
+    let started = false;
+    try {
+        (document.head || document.documentElement).appendChild(launcher);
+        started = launcher.getAttribute('data-started') === 'true';
+    } catch {
+        // Keep the manager's direct execution available if injection is denied.
+    } finally {
+        launcher.remove();
+    }
+    // A manager already running in the page may still read React directly when
+    // inline scripts are blocked. Never create a second observer after an ack.
+    if (!started) start(null);
+})(function start(launcherId) {
     'use strict';
 
+    if (launcherId) document.getElementById(launcherId)?.setAttribute('data-started', 'true');
     const PREFIX = 'mwi-labyrinth-pace';
-    const VERSION = '20261211.0.10.11';
+    const VERSION = '20261221.0.10.12';
+    const executionSource = launcherId ? '页面上下文启动已确认' : '脚本管理器直接执行（页面启动未确认）';
     const STATE_ATTRIBUTE = `data-${PREFIX}`;
     const TOTAL_SECONDS = 120;
     const START_GRACE_SECONDS = 10;
@@ -312,6 +338,7 @@
         const expected = elapsed / TOTAL_SECONDS * 100;
         const description = `${conclusion}\n` +
             `插件版本：${VERSION}。\n` +
+            `运行入口：${executionSource}；状态来源：${stateSource}。\n` +
             `实际进度 ${percent.toFixed(1)}%，时间基准 ${expected.toFixed(1)}%；剩余 ${remaining} 秒。\n` +
             (verdict.detail ? `${verdict.detail}\n` : '') +
             '总时长 120 秒；25% 对应剩余 1分30秒，50% 对应剩余 1分钟。\n' +
@@ -373,4 +400,4 @@
     });
     document.addEventListener('visibilitychange', scheduleRefresh);
     refresh();
-})();
+});
