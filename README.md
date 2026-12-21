@@ -1,5 +1,25 @@
 # Milky Way Idle 插件
 
+## 战利品待售队列 · 智能出售
+
+当前版本：**20261221.0.10.2**。
+
+**[点击安装 / 订阅自动更新](https://raw.githubusercontent.com/yangjd0607/milkywayidle_plugins/master/outputs/MWI-Battle-Loot-Sale-Queue.user.js)**
+
+镜像：[jsDelivr](https://cdn.jsdelivr.net/gh/yangjd0607/milkywayidle_plugins@master/outputs/MWI-Battle-Loot-Sale-Queue.user.js) · [Fastly](https://fastly.jsdelivr.net/gh/yangjd0607/milkywayidle_plugins@master/outputs/MWI-Battle-Loot-Sale-Queue.user.js)。镜像可能缓存旧版，自动更新仍使用固定 GitHub Raw 地址。已安装禁用更新的本地版本时，需手动安装本发布版一次。
+
+停用旧的“MWI 战利品待售队列”，将本定制作为独立脚本安装后刷新游戏。在线普通战斗的新掉落自动进入清单，展开后读取当前订单簿；可处理项默认勾选，可按角色保存“始终保留”，直接核对数量并一次确认。**默认出售该物品的全部准确库存，可在清单中修改本次数量。**
+
+- 只处理普通（+0）物品，只出售，不加入购买操作。复用市场提示插件的普通档距和成交区间算法计算最优卖价 P，无需安装市场提示插件。
+- P 高于右一时按 P 挂单；P 等于右一时，若左一价格档总量≥右一总量×比例，或右一价格档总量＜阈值，则按右一提交整笔普通卖单；否则按原左一排队。
+- 比例默认 **80%**、阈值默认 **500**，均可配置并按角色保存。左右数量按整个价格档合计，不取第一笔订单数量。
+- 挂右一不要求买单吃完，部分成交后余量继续挂在同价成为新左一。提交前复核价格、策略、库存和锁定等状态；结果未知时停止，不自动重试。
+- 批量期间新掉落持久化暂存，处理结束后合入；成功项移除，未处理项保留。更多操作内保留市场导航和参考估值。
+
+原版 NoTimeee 0.15.0 及 SHIIN 批量交易工作流的 MIT 许可与署名保留，[原始基线](outputs/upstream/MWI-Battle-Loot-Sale-Queue-0.15.0.user.js)未经修改归档。当前仅通过语法检查，尚未登录游戏实测；自动收集和部分／全部成交回报需少量手动确认。
+
+[详细使用说明与最小确认](outputs/MWI-Battle-Loot-Sale-Queue-使用说明.md)
+
 ## 迷宫时间进度提醒
 
 当前版本：**20261221.0.10.12**。
