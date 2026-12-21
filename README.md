@@ -2,13 +2,13 @@
 
 ## 战利品待售队列 · 智能出售
 
-当前版本：**20261221.0.10.3**。
+当前版本：**20261221.0.10.4**。
 
 **[点击安装 / 订阅自动更新](https://raw.githubusercontent.com/yangjd0607/milkywayidle_plugins/master/outputs/MWI-Battle-Loot-Sale-Queue.user.js)**
 
 镜像：[jsDelivr](https://cdn.jsdelivr.net/gh/yangjd0607/milkywayidle_plugins@master/outputs/MWI-Battle-Loot-Sale-Queue.user.js) · [Fastly](https://fastly.jsdelivr.net/gh/yangjd0607/milkywayidle_plugins@master/outputs/MWI-Battle-Loot-Sale-Queue.user.js)。镜像可能缓存旧版，自动更新仍使用固定 GitHub Raw 地址。已安装禁用更新的本地版本时，需手动安装本发布版一次。
 
-停用旧的“MWI 战利品待售队列”，将本定制作为独立脚本安装后刷新游戏。在线普通战斗的新掉落自动进入待售，展开后读取当前订单簿；待售、报价和结果均为图标网格，数量显示在右上角，点图标勾选，右下 SVG 箭头打开单项详情修改数量或保留设置，再一次确认。**默认出售该物品的全部准确库存，可在清单中修改本次数量。**
+停用旧的“MWI 战利品待售队列”，将本定制作为独立脚本安装后刷新游戏。在线普通战斗的新掉落自动进入待售，展开后读取当前订单簿；待售、报价和结果均为固定 40px 图标格（物品图形约 28px），数量显示在右上角；没有单项展开箭头和详情区，完整报价悬停查看。点图标勾选并定位当前物品，顶部“修改数量”和“保留当前／取消保留”直接操作，再一次确认。**默认出售该物品的全部准确库存，可在清单中修改本次数量。**
 
 - 顶部“清空待售”在读取报价和预览阶段也可用：读取会先取消再清空，同时移除预览和暂存项，保留去重基线与未确认交易保护；仅提交期间需先停止并等待当前结果。后续新掉落仍正常入队。
 - 只处理普通（+0）物品，只出售，不加入购买操作。复用市场提示插件的普通档距和成交区间算法计算最优卖价 P，无需安装市场提示插件。
