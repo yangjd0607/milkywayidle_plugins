@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MWI 战利品待售队列 - 智能出售
 // @namespace    https://github.com/yangjd0607/milkywayidle_plugins/battle-loot-sale
-// @version      20261221.0.10.10
+// @version      20261221.0.10.11
 // @author       NoTimeee
 // @description  自动获取战斗战利品，智能出售；背包原位置加入一键开箱、一键出售仓库，手动勾选并统一预览确认。
 // @license      MIT
@@ -65,7 +65,7 @@
   if (launcherId) document.getElementById(launcherId)?.setAttribute("data-started", "true");
   const INSTANCE_ATTRIBUTE = "data-mwi-battle-loot-smart-sale";
   if (document.documentElement.hasAttribute(INSTANCE_ATTRIBUTE)) return;
-  document.documentElement.setAttribute(INSTANCE_ATTRIBUTE, "20261221.0.10.10");
+  document.documentElement.setAttribute(INSTANCE_ATTRIBUTE, "20261221.0.10.11");
   const pageWindow = window.wrappedJSObject || window;
   const executionSource = launcherId ? "页面启动已确认" : "管理器执行，页面启动未确认";
 
@@ -112,6 +112,7 @@
     summary: "", createdAt: 0, clearRequested: false,
   };
   const inventoryTools = { selecting: false, selected: new Map(), host: null, currentKey: "", message: "" };
+  const inventorySelectionPanels = new WeakSet();
   let coreRoot = null;
   let corePath = null;
   let coreReadSource = "等待游戏状态";
@@ -1025,6 +1026,9 @@
 
   function ownedInventoryItem(core, item) {
     const source = core?.state?.characterItemMap;
+    const hash = `${core?.state?.character?.id}::/item_locations/inventory::${item.itemHrid}::${Number(item.enhancementLevel || 0)}`;
+    const direct = typeof source?.get === "function" ? source.get(hash) : null;
+    if (direct?.itemLocationHrid === "/item_locations/inventory" && itemKey(direct) === itemKey(item)) return direct;
     const values = source?.values ? [...source.values()] : Object.values(source || {});
     return values.find((owned) => owned.itemLocationHrid === "/item_locations/inventory" && itemKey(owned) === itemKey(item)) || null;
   }
@@ -1858,20 +1862,64 @@
   }
 
   function inventoryItemFromTile(tile, core) {
-    let fiber = findReactFiber(tile), props = null;
-    for (let depth = 0; fiber && depth < 24; depth += 1, fiber = fiber.return) {
-      if (fiber.memoizedProps?.itemHrid && fiber.memoizedProps?.itemLocationHrid === "/item_locations/inventory") {
-        props = fiber.memoizedProps; break;
+    if (!core?.state?.characterItemMap) return null;
+    const iconHrid = itemHridFromIcon(tile);
+    let props = null;
+    try {
+      let fiber = findReactFiber(tile);
+      for (let depth = 0; fiber && depth < 64; depth += 1, fiber = fiber.return) {
+        const candidate = fiber.memoizedProps;
+        if (candidate?.itemHrid) {
+          // Tooltip wrappers may omit itemLocationHrid. Ownership comes from the
+          // current inventory map, not an optional prop on a particular wrapper.
+          if (iconHrid && candidate.itemHrid !== iconHrid) return null;
+          if (!props) props = candidate;
+          if (candidate.itemLocationHrid || candidate.hash) { props = candidate; break; }
+        }
       }
-    }
-    if (!props || Number(props.enhancementLevel || 0) !== 0) return null;
-    const detail = (core?.state?.itemDetailDict || getItemDetailMap())?.[props.itemHrid];
+    } catch (_) { props = null; /* Native icon identity still works without per-tile React access. */ }
+    if (props?.itemLocationHrid && props.itemLocationHrid !== "/item_locations/inventory") return null;
+    const hrid = iconHrid || props?.itemHrid;
+    if (!hrid) return null;
+    const levelMarker = tile.querySelector(LEVEL_SELECTOR);
+    if (levelMarker && !/^\+?0$/.test(text(levelMarker))) return null;
+    if (props?.enhancementLevel != null && Number(props.enhancementLevel) !== 0) return null;
+    const detail = (core.state.itemDetailDict || getItemDetailMap())?.[hrid];
     if (!detail || detail.categoryHrid === "/item_categories/currency" || (!detail.isTradable && !detail.isOpenable)) return null;
-    const item = { itemHrid: props.itemHrid, enhancementLevel: 0 };
-    if (!hasVisibleStock(item, getInventoryCounts()) || itemLockProblem(core, item)) return null;
+    const item = { itemHrid: hrid, enhancementLevel: 0 };
+    const owned = ownedInventoryItem(core, item);
+    if (!owned || !Number.isSafeInteger(Number(owned.count)) || Number(owned.count) <= 0
+      || (props?.hash && props.hash !== owned.hash) || itemLockProblem(core, item)) return null;
     const iconName = tile.querySelector('svg[aria-label]')?.getAttribute("aria-label");
-    return { ...item, name: iconName || detail.name || props.itemHrid,
+    return { ...item, name: iconName || detail.name || hrid,
       iconHref: iconHrefFor(item, tile), count: 0, inventoryOnly: true };
+  }
+
+  function bindInventorySelection(panel) {
+    if (inventorySelectionPanels.has(panel)) return;
+    inventorySelectionPanels.add(panel);
+    const handle = (event) => {
+      if (!inventoryTools.selecting) return;
+      if (event.type === "keydown" && ![" ", "Enter"].includes(event.key)) return;
+      const tile = event.target instanceof Element ? event.target.closest(ITEM_SELECTOR) : null;
+      if (!tile || !panel.contains(tile)) return;
+      // Capture before React's native item/menu handlers. A single click path
+      // handles touch-generated clicks and mouse clicks without double toggles;
+      // leave touchstart/pointerdown alone so scrolling still works normally.
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (event.type === "contextmenu" || event.repeat || state.busy) return;
+      const item = inventoryItemFromTile(tile, findTradeCore());
+      if (!item) { setInventoryMessage("该物品暂不可选：仅支持库存已读取、未锁定且未保留的普通物品。"); return; }
+      const key = itemKey(item);
+      if (inventoryTools.selected.has(key)) inventoryTools.selected.delete(key);
+      else inventoryTools.selected.set(key, item);
+      inventoryTools.message = "";
+      syncInventoryTools();
+    };
+    panel.addEventListener("click", handle, true);
+    panel.addEventListener("keydown", handle, true);
+    panel.addEventListener("contextmenu", handle, true);
   }
 
   function inventoryCandidates(panel, core) {
@@ -1978,6 +2026,7 @@
       if (!hasVisibleStock(item, counts)) inventoryTools.selected.delete(key);
     }
     for (const panel of document.querySelectorAll('[class*="Inventory_inventory__"]')) {
+      bindInventorySelection(panel);
       let host = [...panel.children].find((child) => child.classList.contains(INVENTORY_TOOLS_CLASS));
       if (!host) {
         host = document.createElement("div");
@@ -2016,14 +2065,21 @@
         }
       }
       host.querySelector(".mwi-inventory-selection").hidden = !inventoryTools.selecting;
-      const countLabel = `已选 ${inventoryTools.selected.size} 项`;
+      const candidates = inventoryTools.selecting && visible(panel) ? inventoryCandidates(panel, core) : [];
+      const eligibleCount = new Set(candidates.map(({ item }) => itemKey(item))).size;
+      const countLabel = `可选 ${eligibleCount} 项 · 已选 ${inventoryTools.selected.size} 项`;
       const countNode = host.querySelector("[data-inventory-selected]");
       if (countNode.textContent !== countLabel) countNode.textContent = countLabel;
       const pending = state.pendingTrade;
-      const message = [inventoryTools.message, pending ? `${pending.name} 的${pending.mode === "open" ? "开箱" : "出售"}结果待核对，请到战后处理面板解除保护。` : ""].filter(Boolean).join(" ");
+      const readiness = inventoryTools.selecting && visible(panel) && !eligibleCount
+        ? !core?.state?.characterItemMap ? "游戏库存尚未读取，请等待连接就绪。"
+          : !(core.state.itemDetailDict || getItemDetailMap()) ? "物品资料尚未读取，请稍候。"
+            : !core.state.characterItemMarkDict ? "锁定资料尚未读取，请稍候。"
+              : "当前没有可选的普通物品；货币、强化、锁定或保留物品不参与。"
+        : "";
+      const message = [inventoryTools.message, readiness, pending ? `${pending.name} 的${pending.mode === "open" ? "开箱" : "出售"}结果待核对，请到战后处理面板解除保护。` : ""].filter(Boolean).join(" ");
       const messageNode = host.querySelector("[data-inventory-message]");
       if (messageNode.textContent !== message) messageNode.textContent = message;
-      const candidates = inventoryTools.selecting && visible(panel) ? inventoryCandidates(panel, core) : [];
       const eligible = new Set(candidates.map(({ tile }) => tile));
       for (const marked of panel.querySelectorAll("[data-mwi-sale-inventory-tile]")) {
         if (!eligible.has(marked)) {
@@ -2035,27 +2091,18 @@
         const key = itemKey(item);
         let checkbox = tile.querySelector(".mwi-inventory-pick");
         if (!checkbox) {
-          checkbox = document.createElement("button");
-          checkbox.type = "button";
+          checkbox = document.createElement("span");
           checkbox.className = "mwi-inventory-pick";
+          checkbox.setAttribute("role", "checkbox");
           checkbox.innerHTML = '<span aria-hidden="true"></span>';
-          checkbox.addEventListener("click", (event) => {
-            event.preventDefault(); event.stopPropagation();
-            if (state.busy) return;
-            const current = inventoryItemFromTile(tile, findTradeCore());
-            if (!current) return;
-            const currentKey = itemKey(current);
-            if (inventoryTools.selected.has(currentKey)) inventoryTools.selected.delete(currentKey);
-            else inventoryTools.selected.set(currentKey, current);
-            syncInventoryTools();
-          });
           tile.appendChild(checkbox);
         }
         tile.setAttribute("data-mwi-sale-inventory-tile", "true");
         const selected = inventoryTools.selected.has(key);
-        checkbox.disabled = state.busy;
+        checkbox.tabIndex = state.busy ? -1 : 0;
+        checkbox.setAttribute("aria-disabled", String(state.busy));
         checkbox.setAttribute("aria-label", `选择 ${item.name}`);
-        checkbox.setAttribute("aria-pressed", String(selected));
+        checkbox.setAttribute("aria-checked", String(selected));
         const label = selected ? "✓" : "";
         if (checkbox.firstChild.textContent !== label) checkbox.firstChild.textContent = label;
       }
@@ -2223,10 +2270,10 @@
       .mwi-inventory-actions{display:flex;gap:4px;flex-wrap:wrap;margin-top:5px}
       .${INVENTORY_TOOLS_CLASS} .mwi-inventory-confirm{flex:1;background:#346444;border-color:#80bf91}
       [data-mwi-sale-inventory-tile]{position:relative!important}
-      [data-mwi-sale-inventory-tile]>.mwi-inventory-pick{position:absolute;inset:0;z-index:3;box-sizing:border-box;display:block;min-width:0;width:100%;height:100%;margin:0;padding:0;border:0;border-radius:3px;background:transparent;cursor:pointer;touch-action:pan-y}
+      [data-mwi-sale-inventory-tile]>.mwi-inventory-pick{position:absolute;inset:0;z-index:3;box-sizing:border-box;display:block;min-width:0;width:100%;height:100%;margin:0;padding:0;border:0;border-radius:3px;background:transparent;pointer-events:none}
       .mwi-inventory-pick>span{position:absolute;top:1px;left:1px;display:grid;place-items:center;box-sizing:border-box;width:14px;height:14px;border:1px solid #a7b8de;border-radius:3px;background:#18233d;color:#fff;font:11px/1 system-ui}
-      .mwi-inventory-pick[aria-pressed="true"]{box-shadow:inset 0 0 0 2px #ffd98a}
-      .mwi-inventory-pick[aria-pressed="true"]>span{background:#356bba}
+      .mwi-inventory-pick[aria-checked="true"]{box-shadow:inset 0 0 0 2px #ffd98a}
+      .mwi-inventory-pick[aria-checked="true"]>span{background:#356bba}
       .mwi-inventory-pick:focus-visible{outline:2px solid #b3ceff;outline-offset:1px}
       @media(max-width:580px){.${INVENTORY_TOOLS_CLASS}{--mwi-inventory-size:36px;padding:0 3px}.mwi-inventory-grid{gap:4px;max-height:32vh}.mwi-inventory-toolbar button{padding:3px 2px;font-size:11px;min-height:30px}}
     `;
