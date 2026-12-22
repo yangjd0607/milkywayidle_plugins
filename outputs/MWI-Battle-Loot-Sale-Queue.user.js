@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MWI 战利品待售队列 - 智能出售
 // @namespace    https://github.com/yangjd0607/milkywayidle_plugins/battle-loot-sale
-// @version      20261221.0.10.11
+// @version      20261221.0.10.12
 // @author       NoTimeee
 // @description  自动获取战斗战利品，智能出售；背包原位置加入一键开箱、一键出售仓库，手动勾选并统一预览确认。
 // @license      MIT
@@ -63,17 +63,18 @@
   "use strict";
 
   if (launcherId) document.getElementById(launcherId)?.setAttribute("data-started", "true");
+  const VERSION = "20261221.0.10.12";
   const INSTANCE_ATTRIBUTE = "data-mwi-battle-loot-smart-sale";
   if (document.documentElement.hasAttribute(INSTANCE_ATTRIBUTE)) return;
-  document.documentElement.setAttribute(INSTANCE_ATTRIBUTE, "20261221.0.10.11");
+  document.documentElement.setAttribute(INSTANCE_ATTRIBUTE, VERSION);
   const pageWindow = window.wrappedJSObject || window;
   const executionSource = launcherId ? "页面启动已确认" : "管理器执行，页面启动未确认";
 
-  const STYLE_ID = "mwi-battle-loot-sale-queue-style";
-  const ROOT_ID = "mwi-battle-loot-sale-queue";
-  const ADD_BUTTON_ID = "mwi-battle-loot-sale-add";
-  const MARKET_NAV_ID = "mwi-battle-loot-sale-market-nav";
-  const BATCH_PANEL_ID = "mwi-battle-loot-sale-batch-inline";
+  const ROOT_ID = "mwi-battle-loot-smart-sale";
+  const STYLE_ID = `${ROOT_ID}-style`;
+  const ADD_BUTTON_ID = `${ROOT_ID}-collect`;
+  const MARKET_NAV_ID = `${ROOT_ID}-market-nav`;
+  const BATCH_PANEL_ID = `${ROOT_ID}-batch-inline`;
   const INVENTORY_TOOLS_CLASS = "mwi-sale-inventory-tools";
   const STORE_PREFIX = "mwi-battle-loot-sale-queue:v1:";
   const ITEM_CONTAINER_SELECTOR = '[class*="Item_itemContainer"]';
@@ -113,6 +114,7 @@
   };
   const inventoryTools = { selecting: false, selected: new Map(), host: null, currentKey: "", message: "" };
   const inventorySelectionPanels = new WeakSet();
+  const inventoryTilePositions = new WeakMap();
   let coreRoot = null;
   let corePath = null;
   let coreReadSource = "等待游戏状态";
@@ -2032,8 +2034,11 @@
         host = document.createElement("div");
         host.className = INVENTORY_TOOLS_CLASS;
         host.innerHTML = `<div class="mwi-inventory-toolbar"><button type="button" data-inventory-action="select">批量选择</button><button type="button" data-inventory-action="open" title="预览已勾选箱子的数量及钥匙消耗，确认后开启">一键开箱</button><button type="button" data-inventory-action="sell" title="只查询已勾选库存物品，按智能卖价生成预览，确认后上架">一键出售仓库</button></div>
-          <div class="mwi-inventory-selection" hidden><button type="button" data-inventory-action="all">全选可见</button><button type="button" data-inventory-action="invert">反选</button><button type="button" data-inventory-action="none">取消选择</button><span data-inventory-selected></span></div>
           <div class="mwi-inventory-message" data-inventory-message role="status"></div><div data-inventory-operation></div>`;
+        // Essential presentation also lives on our own nodes: some mobile
+        // managers/themes leave injected style rules unapplied.
+        host.style.cssText = "display:block;box-sizing:border-box;width:100%;padding:0 4px;margin:3px 0;color:inherit;font:inherit";
+        host.querySelector(".mwi-inventory-toolbar").style.cssText = "display:flex;align-items:stretch;gap:4px;width:100%;min-width:0";
         panel.prepend(host);
         host.querySelectorAll("[data-inventory-action]").forEach((button) => button.addEventListener("click", () => {
           const action = button.dataset.inventoryAction;
@@ -2043,14 +2048,6 @@
             inventoryTools.selecting = !inventoryTools.selecting;
             if (!inventoryTools.selecting) inventoryTools.selected.clear();
           }
-          if (action === "none") inventoryTools.selected.clear();
-          if (action === "all" || action === "invert") {
-            const unique = new Map(inventoryCandidates(panel, findTradeCore()).map(({ item }) => [itemKey(item), item]));
-            for (const [key, item] of unique) {
-              if (action === "invert" && inventoryTools.selected.has(key)) inventoryTools.selected.delete(key);
-              else inventoryTools.selected.set(key, item);
-            }
-          }
           inventoryTools.message = "";
           syncInventoryTools();
         }));
@@ -2058,18 +2055,18 @@
       for (const button of host.querySelectorAll("[data-inventory-action]")) {
         const action = button.dataset.inventoryAction;
         button.disabled = state.busy || ((action === "open" || action === "sell") && !!state.pendingTrade);
+        const background = action === "open" ? "#965116" : action === "sell" ? "#276c63" : inventoryTools.selecting ? "#455a90" : "#303950";
+        const buttonStyle = `all:unset;box-sizing:border-box;display:flex;align-items:center;justify-content:center;flex:1;min-width:0;min-height:28px;padding:4px 6px;border:1px solid #657393;border-radius:5px;background:${background};color:#eef2ff;font:500 12px/1.2 system-ui,-apple-system,sans-serif;white-space:nowrap;touch-action:manipulation;cursor:${button.disabled ? "default" : "pointer"};opacity:${button.disabled ? ".45" : "1"}`;
+        if (button.style.cssText !== buttonStyle) button.style.cssText = buttonStyle;
         if (action === "select") {
           const label = inventoryTools.selecting ? "退出选择" : "批量选择";
           if (button.textContent !== label) button.textContent = label;
           button.setAttribute("aria-pressed", String(inventoryTools.selecting));
+          button.setAttribute("aria-label", `${label}，当前已选 ${inventoryTools.selected.size} 项`);
         }
       }
-      host.querySelector(".mwi-inventory-selection").hidden = !inventoryTools.selecting;
       const candidates = inventoryTools.selecting && visible(panel) ? inventoryCandidates(panel, core) : [];
       const eligibleCount = new Set(candidates.map(({ item }) => itemKey(item))).size;
-      const countLabel = `可选 ${eligibleCount} 项 · 已选 ${inventoryTools.selected.size} 项`;
-      const countNode = host.querySelector("[data-inventory-selected]");
-      if (countNode.textContent !== countLabel) countNode.textContent = countLabel;
       const pending = state.pendingTrade;
       const readiness = inventoryTools.selecting && visible(panel) && !eligibleCount
         ? !core?.state?.characterItemMap ? "游戏库存尚未读取，请等待连接就绪。"
@@ -2080,11 +2077,18 @@
       const message = [inventoryTools.message, readiness, pending ? `${pending.name} 的${pending.mode === "open" ? "开箱" : "出售"}结果待核对，请到战后处理面板解除保护。` : ""].filter(Boolean).join(" ");
       const messageNode = host.querySelector("[data-inventory-message]");
       if (messageNode.textContent !== message) messageNode.textContent = message;
+      messageNode.style.cssText = message ? "display:block;margin:4px 0;color:#e8ca8f;font-size:11px;overflow-wrap:anywhere" : "display:none";
       const eligible = new Set(candidates.map(({ tile }) => tile));
       for (const marked of panel.querySelectorAll("[data-mwi-sale-inventory-tile]")) {
         if (!eligible.has(marked)) {
           marked.querySelector(".mwi-inventory-pick")?.remove();
           marked.removeAttribute("data-mwi-sale-inventory-tile");
+          const saved = inventoryTilePositions.get(marked);
+          if (saved && marked.style.position === "relative" && !marked.style.getPropertyPriority("position")) {
+            if (saved.value) marked.style.setProperty("position", saved.value, saved.priority);
+            else marked.style.removeProperty("position");
+          }
+          inventoryTilePositions.delete(marked);
         }
       }
       for (const { tile, item } of candidates) {
@@ -2094,26 +2098,35 @@
           checkbox = document.createElement("span");
           checkbox.className = "mwi-inventory-pick";
           checkbox.setAttribute("role", "checkbox");
-          checkbox.innerHTML = '<span aria-hidden="true"></span>';
+          checkbox.innerHTML = '<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" style="display:block;pointer-events:none"><path d="M3 8l3 3 7-7" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
           tile.appendChild(checkbox);
+        }
+        // Position against the native item, without altering its icon/count.
+        if (getComputedStyle(tile).position === "static" && !inventoryTilePositions.has(tile)) {
+          inventoryTilePositions.set(tile, { value: tile.style.position, priority: tile.style.getPropertyPriority("position") });
+          tile.style.position = "relative";
         }
         tile.setAttribute("data-mwi-sale-inventory-tile", "true");
         const selected = inventoryTools.selected.has(key);
+        checkbox.style.cssText = `position:absolute;top:2px;left:2px;right:auto;bottom:auto;z-index:9;display:grid;place-items:center;box-sizing:border-box;width:16px;height:16px;min-width:0;margin:0;padding:0;border:1px solid ${selected ? "#b9d4ff" : "#8b9bbb"};border-radius:4px;background:${selected ? "#356bba" : "#18233d"};color:#fff;pointer-events:none`;
         checkbox.tabIndex = state.busy ? -1 : 0;
         checkbox.setAttribute("aria-disabled", String(state.busy));
         checkbox.setAttribute("aria-label", `选择 ${item.name}`);
         checkbox.setAttribute("aria-checked", String(selected));
-        const label = selected ? "✓" : "";
-        if (checkbox.firstChild.textContent !== label) checkbox.firstChild.textContent = label;
+        checkbox.firstChild.style.visibility = selected ? "visible" : "hidden";
       }
     }
     renderInventoryOperation();
   }
 
   function installStyle() {
-    if (document.getElementById(STYLE_ID)) return;
-    const style = document.createElement("style");
+    const installed = document.getElementById(STYLE_ID);
+    if (installed?.getAttribute("data-mwi-sale-version") === VERSION) return;
+    const style = installed || document.createElement("style");
     style.id = STYLE_ID;
+    style.setAttribute("data-mwi-sale-version", VERSION);
+    const nonce = document.querySelector("script[nonce],style[nonce]")?.nonce;
+    if (nonce) style.nonce = nonce;
     style.textContent = `
       #${ROOT_ID}{position:fixed;z-index:2147483646;width:48px;height:48px;color:#eef4ff;font:13px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;pointer-events:none}
       #${ROOT_ID} .mwi-sale-toggle{position:relative;display:grid;place-items:center;width:48px;height:48px;padding:5px;border:1px solid #9abaff;border-radius:14px;background:rgba(36,58,112,.96);color:#fff;box-shadow:0 5px 18px rgba(0,0,0,.4);cursor:grab;touch-action:none;user-select:none;pointer-events:auto}
@@ -2254,8 +2267,6 @@
       .mwi-inventory-toolbar button{flex:1;min-width:0;font-size:12px;white-space:nowrap}
       .mwi-inventory-toolbar [data-inventory-action="open"]{background:#965116}
       .mwi-inventory-toolbar [data-inventory-action="sell"]{background:#276c63}
-      .mwi-inventory-selection{display:flex;flex-wrap:wrap;gap:4px;align-items:center;margin-top:4px;font-size:11px}
-      .mwi-inventory-selection[hidden]{display:none}
       .mwi-inventory-message,.mwi-inventory-detail{font-size:11px;color:#e8ca8f;overflow-wrap:anywhere;margin:4px 0}
       .mwi-inventory-message:empty{display:none}
       .${INVENTORY_TOOLS_CLASS} section{background:#17243f;color:#e5edff;border:1px solid #718bb5;border-radius:5px;padding:6px;margin:5px 0;font-size:11px;overflow-wrap:anywhere}
@@ -2270,14 +2281,12 @@
       .mwi-inventory-actions{display:flex;gap:4px;flex-wrap:wrap;margin-top:5px}
       .${INVENTORY_TOOLS_CLASS} .mwi-inventory-confirm{flex:1;background:#346444;border-color:#80bf91}
       [data-mwi-sale-inventory-tile]{position:relative!important}
-      [data-mwi-sale-inventory-tile]>.mwi-inventory-pick{position:absolute;inset:0;z-index:3;box-sizing:border-box;display:block;min-width:0;width:100%;height:100%;margin:0;padding:0;border:0;border-radius:3px;background:transparent;pointer-events:none}
-      .mwi-inventory-pick>span{position:absolute;top:1px;left:1px;display:grid;place-items:center;box-sizing:border-box;width:14px;height:14px;border:1px solid #a7b8de;border-radius:3px;background:#18233d;color:#fff;font:11px/1 system-ui}
-      .mwi-inventory-pick[aria-checked="true"]{box-shadow:inset 0 0 0 2px #ffd98a}
-      .mwi-inventory-pick[aria-checked="true"]>span{background:#356bba}
+      [data-mwi-sale-inventory-tile]>.mwi-inventory-pick{position:absolute;top:2px;left:2px;z-index:9;display:grid;place-items:center;box-sizing:border-box;width:16px;height:16px;border:1px solid #8b9bbb;border-radius:4px;background:#18233d;pointer-events:none}
+      .mwi-inventory-pick[aria-checked="true"]{border-color:#b9d4ff;background:#356bba}
       .mwi-inventory-pick:focus-visible{outline:2px solid #b3ceff;outline-offset:1px}
       @media(max-width:580px){.${INVENTORY_TOOLS_CLASS}{--mwi-inventory-size:36px;padding:0 3px}.mwi-inventory-grid{gap:4px;max-height:32vh}.mwi-inventory-toolbar button{padding:3px 2px;font-size:11px;min-height:30px}}
     `;
-    document.head.appendChild(style);
+    if (!style.isConnected) document.head.appendChild(style);
   }
 
   function placeWidget(root) {
