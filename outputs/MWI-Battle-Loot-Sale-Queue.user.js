@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MWI 战利品待售队列 - 智能出售
 // @namespace    https://github.com/yangjd0607/milkywayidle_plugins/battle-loot-sale
-// @version      20261221.0.10.6
+// @version      20261221.0.10.7
 // @author       NoTimeee
 // @description  自动读取服务器累计战斗掉落，补齐离线战利品；普通物品图标右下角显示数量，按合法最优卖价与价格档总量智能出售，一次确认，默认实际库存。
 // @license      MIT
@@ -43,7 +43,7 @@
 
   const INSTANCE_ATTRIBUTE = "data-mwi-battle-loot-smart-sale";
   if (document.documentElement.hasAttribute(INSTANCE_ATTRIBUTE)) return;
-  document.documentElement.setAttribute(INSTANCE_ATTRIBUTE, "20261221.0.10.6");
+  document.documentElement.setAttribute(INSTANCE_ATTRIBUTE, "20261221.0.10.7");
 
   const STYLE_ID = "mwi-battle-loot-sale-queue-style";
   const ROOT_ID = "mwi-battle-loot-sale-queue";
@@ -106,6 +106,7 @@
   let previewTimer = 0;
   let initCache = null;
   let initCacheSource = null;
+  let inventoryVisibility = "";
 
   function getInitData() {
     const raw = localStorage.getItem("initClientData");
@@ -158,10 +159,13 @@
   }
 
   function selectedQueueItems() {
-    return state.queue.filter((item) => state.selectedKeys.has(itemKey(item)) && !state.keepKeys.has(itemKey(item)));
+    const inventory = getInventoryCounts();
+    return state.queue.filter((item) => hasVisibleStock(item, inventory)
+      && state.selectedKeys.has(itemKey(item)) && !state.keepKeys.has(itemKey(item)));
   }
 
   function canSelectQueueItem(item) {
+    if (!hasVisibleStock(item, getInventoryCounts())) return false;
     if (!state.busy) return true;
     return batch.phase === "preview" && batch.rows.some((row) => itemKey(row) === itemKey(item) && row.status === "ready");
   }
@@ -421,6 +425,31 @@
     if (!counts) return null;
     const key = itemKey(item);
     return counts.has(key) ? counts.get(key) : counts.complete ? 0 : null;
+  }
+
+  function hasVisibleStock(item, inventory) {
+    if (!item) return false;
+    const count = inventoryQuantity(item, inventory);
+    return Number.isFinite(count) && count > 0;
+  }
+
+  function visibleQueueEntries(inventory = getInventoryCounts()) {
+    return state.queue.map((item, index) => ({ item, index }))
+      .filter(({ item }) => hasVisibleStock(item, inventory));
+  }
+
+  function inventoryVisibilityKey(inventory) {
+    return JSON.stringify([visibleQueueEntries(inventory).map(({ item }) => itemKey(item)),
+      batch.phase === "idle" ? [] : batch.rows.filter((row) => hasVisibleStock(row, inventory)).map(itemKey)]);
+  }
+
+  function clearHiddenSelections(inventory) {
+    for (const item of state.queue) {
+      if (!hasVisibleStock(item, inventory)) state.selectedKeys.delete(itemKey(item));
+    }
+    for (const row of batch.rows) {
+      if (!hasVisibleStock(row, inventory)) row.selected = false;
+    }
   }
 
   function inventoryText(item, counts) {
@@ -782,7 +811,10 @@
   async function prepareBatch(mode = "listing") {
     if (state.busy || state.pendingTrade || !state.queue.length || mode !== "listing") return;
     if (collection.pending) { setMessage("正在获取累计战利品，请稍候。", 3000); return; }
-    const items = state.queue;
+    const inventory = getInventoryCounts();
+    clearHiddenSelections(inventory);
+    const items = state.queue.filter((item) => hasVisibleStock(item, inventory));
+    if (!items.length) { render(); return; }
     const core = findTradeCore();
     Object.assign(batch, { phase: "preparing", mode, rows: items.map((item) => ({
       ...item, quantity: 0, selected: state.selectedKeys.has(itemKey(item)), status: "waiting", reason: "等待读取",
@@ -840,7 +872,9 @@
 
   async function executeBatch() {
     if (batch.phase !== "preview" || batch.stopped || state.pendingTrade) return;
-    const rows = batch.rows.filter((row) => row.selected && row.status === "ready");
+    const inventory = getInventoryCounts();
+    clearHiddenSelections(inventory);
+    const rows = batch.rows.filter((row) => row.selected && row.status === "ready" && hasVisibleStock(row, inventory));
     if (!rows.length) return;
     if (rows.some((row) => row.quantityError)) { batch.summary = "请先修正本次出售数量"; renderBatchPanel(); return; }
     try {
@@ -856,6 +890,7 @@
       for (let index = 0; index < rows.length && !batch.stopped; index += 1) {
         const row = rows[index];
         try {
+          if (!hasVisibleStock(row, getInventoryCounts())) throw new Error("当前库存为零或数量未确认，未提交");
           assertTradeSession();
           const problem = tradeItemProblem(batch.core, row);
           if (problem) throw new Error(problem);
@@ -998,7 +1033,8 @@
     let priced = 0;
     let unknownStock = 0;
     let approximateStock = 0;
-    for (const item of state.queue) {
+    const items = state.queue.filter((item) => hasVisibleStock(item, inventory));
+    for (const item of items) {
       const net = netUnitPrice(item);
       if (net == null) continue;
       dropTotal += net * Math.max(0, Number(item.count) || 0);
@@ -1014,7 +1050,7 @@
       dropTotal,
       stockTotal,
       priced,
-      missingBid: state.queue.length - priced,
+      missingBid: items.length - priced,
       unknownStock,
       approximateStock,
     };
@@ -1172,6 +1208,12 @@
   }
 
   function getCurrent() {
+    const inventory = getInventoryCounts();
+    if (!hasVisibleStock(state.queue[state.current], inventory)) {
+      const index = state.queue.findIndex((item) => hasVisibleStock(item, inventory));
+      if (index < 0) return null;
+      state.current = index;
+    }
     return state.queue[state.current] || null;
   }
 
@@ -1476,7 +1518,7 @@
       batch.phase = "idle";
       batch.rows = [];
       render();
-      if (state.expanded && state.queue.length && !state.pendingTrade) prepareBatch();
+      if (state.expanded && visibleQueueEntries().length && !state.pendingTrade) prepareBatch();
     }, 180);
   }
 
@@ -1516,8 +1558,11 @@
   }
 
   async function moveCurrent(delta) {
-    if (state.busy || !state.queue.length) return;
-    state.current = (state.current + delta + state.queue.length) % state.queue.length;
+    if (state.busy) return;
+    const entries = visibleQueueEntries();
+    if (!entries.length) return;
+    const position = Math.max(0, entries.findIndex(({ index }) => index === state.current));
+    state.current = entries[(position + delta + entries.length) % entries.length].index;
     saveState();
     render();
     if ([...document.querySelectorAll('[class*="MarketplacePanel_marketplacePanel"]')].some(visible)) {
@@ -1527,6 +1572,7 @@
 
   async function selectAndOpenMarket(index) {
     if (state.busy || !state.queue.length) return;
+    if (!hasVisibleStock(state.queue[index], getInventoryCounts())) return;
     state.current = (index + state.queue.length) % state.queue.length;
     saveState();
     render();
@@ -1575,7 +1621,7 @@
   }
 
   function removeCurrent() {
-    if (state.busy || !state.queue.length) return;
+    if (state.busy || !getCurrent()) return;
     const removed = state.queue.splice(state.current, 1)[0];
     state.selectedKeys.delete(itemKey(removed));
     state.defaultOrder = state.defaultOrder.filter((key) => key !== itemKey(removed));
@@ -1794,7 +1840,9 @@
   function updateBatchTotals() {
     const panel = document.getElementById(BATCH_PANEL_ID);
     if (!panel || batch.phase !== "preview") return;
-    const selected = batch.rows.filter((row) => row.selected && row.status === "ready");
+    const inventory = getInventoryCounts();
+    clearHiddenSelections(inventory);
+    const selected = batch.rows.filter((row) => row.selected && row.status === "ready" && hasVisibleStock(row, inventory));
     const slots = freeListingSlots(batch.core);
     const capacityProblem = slots == null || selected.length > slots;
     const invalid = selected.some((row) => row.quantityError);
@@ -1818,12 +1866,14 @@
   }
 
   function iconTileMarkup(item, index, inventory, row = null) {
+    if (!hasVisibleStock(item, inventory)) return "";
     const key = itemKey(item);
     const selected = !state.keepKeys.has(key) && (row ? row.selected : state.selectedKeys.has(key));
     const selectable = row ? batch.phase === "preview" && row.status === "ready" : !state.busy && !state.keepKeys.has(key);
-    const count = row ? row.quantityError ? null : row.quantity || row.stock : inventoryQuantity(item, inventory);
-    const approximate = !row && inventory?.approximateKeys?.has(key);
-    const title = [item.name, `库存 ${row?.stock == null ? inventoryText(item, inventory) : row.stock.toLocaleString("zh-CN")}`,
+    const hasPlannedQuantity = row && !row.quantityError && Number.isFinite(row.quantity) && row.quantity > 0;
+    const count = hasPlannedQuantity ? row.quantity : inventoryQuantity(item, inventory);
+    const approximate = !hasPlannedQuantity && inventory?.approximateKeys?.has(key);
+    const title = [item.name, `库存 ${inventoryText(item, inventory)}`,
       row ? `本次数量 ${row.quantity ? row.quantity.toLocaleString("zh-CN") : "—"} · 单价 ${row.price ? row.price.toLocaleString("zh-CN") : "—"}` : `待售掉落 ${item.count}`,
       row?.actualCoins != null ? `实收 ${row.actualCoins.toLocaleString("zh-CN")}`
         : row?.estimatedNet != null ? `全部成交后预计税后 ${row.estimatedNet.toLocaleString("zh-CN")}` : "",
@@ -1964,23 +2014,26 @@
     const working = ["preparing", "running"].includes(batch.phase);
     const hasBatch = batch.phase !== "idle";
     const inventory = getInventoryCounts();
+    clearHiddenSelections(inventory);
+    const visibleCount = visibleQueueEntries(inventory).length;
+    inventoryVisibility = inventoryVisibilityKey(inventory);
     const valuation = queueValuation(inventory);
     root.innerHTML = `<button class="mwi-sale-toggle" type="button" aria-label="战后处理清单，点击展开或收起，拖动移动" aria-expanded="${state.expanded}" data-open="${state.expanded}">
       ${current ? iconMarkup(current, "mwi-sale-bubble-icon") : '<span class="mwi-sale-bubble-icon">📌</span>'}
-      ${state.queue.length ? `<span class="mwi-sale-badge">${state.queue.length}</span>` : ""}
+      ${visibleCount ? `<span class="mwi-sale-badge">${visibleCount}</span>` : ""}
       ${working || batch.phase === "preview" ? `<span class="mwi-sale-work-badge">${batch.phase === "preview" ? "待确认" : batch.phase === "running" ? "处理中" : "读报价"}</span>` : ""}
       </button>
-      ${state.expanded ? `<div class="mwi-sale-card"><div class="mwi-sale-title"><span>战后处理 · 智能出售</span><span>${state.queue.length} 项</span></div>
+      ${state.expanded ? `<div class="mwi-sale-card"><div class="mwi-sale-title"><span>战后处理 · 智能出售</span><span>${visibleCount} 项</span></div>
       <div class="mwi-sale-policy"><label>排队比例 <input type="number" data-setting="ratioPercent" min="0" step="0.1" value="${state.settings.ratioPercent}" ${working ? "disabled" : ""}> %</label>
       <label>右一数量＜ <input type="number" data-setting="bidThreshold" min="0" step="1" value="${state.settings.bidThreshold}" ${working ? "disabled" : ""}></label>
       <label><input type="checkbox" data-setting="autoCollect" ${state.settings.autoCollect ? "checked" : ""} ${working ? "disabled" : ""}>自动收集</label></div>
       <div class="mwi-sale-batch-note" data-collection-status role="status">${escapeHtml(collectionStatusText())}</div>
       <div class="mwi-sale-batch-note">最优价高于右一直接挂单；等于右一时，左一总量≥右一总量×${state.settings.ratioPercent}% 或右一总量＜${state.settings.bidThreshold}，挂右一；否则左一排队。</div>
       <div class="mwi-sale-select-row"><button type="button" data-action="select-all" ${working ? "disabled" : ""}>全选</button><button type="button" data-action="select-invert" ${working ? "disabled" : ""}>反选</button><button type="button" data-action="select-none" ${working ? "disabled" : ""}>取消全选</button><button type="button" data-action="edit-quantity">修改数量</button><button type="button" data-action="keep-current">保留当前</button><button type="button" data-action="collect" ${working || collection.pending ? "disabled" : ""}>刷新掉落</button><button type="button" data-action="clear" ${batch.phase === "running" || (state.busy && !["preparing", "preview"].includes(batch.phase)) || (!state.queue.length && !state.deferredLoot.length) ? "disabled" : ""}>清空待售</button></div>
-      ${hasBatch ? `<div id="${BATCH_PANEL_ID}"></div>` : `${state.queue.length ? idleIconGridMarkup(inventory) : '<div class="mwi-sale-batch-note">等待普通战斗掉落。自动收集只加入待售，不会自动交易。</div>'}${state.queue.length ? `<div class="mwi-sale-row"><button data-action="preview" ${state.pendingTrade ? "disabled" : ""}>读取智能出售报价</button></div>` : ""}`}
+      ${hasBatch ? `<div id="${BATCH_PANEL_ID}"></div>` : `${visibleCount ? idleIconGridMarkup(inventory) : '<div class="mwi-sale-batch-note">当前没有数量已确认且库存大于零的战利品。自动获取不会自动交易。</div>'}${visibleCount ? `<div class="mwi-sale-row"><button data-action="preview" ${state.pendingTrade ? "disabled" : ""}>读取智能出售报价</button></div>` : ""}`}
       ${state.pendingTrade ? `<div class="mwi-sale-pending">${escapeHtml(state.pendingTrade.name)} 的上次操作待核对。请检查我的挂单和成交记录。<button type="button" data-action="acknowledge-trade" ${state.busy ? "disabled" : ""}>已核对：解除保护并移除该项</button></div>` : ""}
       <details class="mwi-sale-more"><summary>更多操作与估值</summary><div class="mwi-sale-batch-note" data-current-name>${current ? `当前：${escapeHtml(current.name)}` : "队列为空"}</div>
-      <div class="mwi-sale-row"><button data-action="open" ${!current || state.busy ? "disabled" : ""}>查看市场</button><button data-action="prev" ${state.busy ? "disabled" : ""}>上一项</button><button data-action="next" ${state.busy ? "disabled" : ""}>下一项</button><button data-action="remove" ${state.busy ? "disabled" : ""}>删除当前</button></div>
+      <div class="mwi-sale-row"><button data-action="open" ${!current || state.busy ? "disabled" : ""}>查看市场</button><button data-action="prev" ${!current || state.busy ? "disabled" : ""}>上一项</button><button data-action="next" ${!current || state.busy ? "disabled" : ""}>下一项</button><button data-action="remove" ${!current || state.busy ? "disabled" : ""}>删除当前</button></div>
       <div class="mwi-sale-row"><button data-action="sort-stock" ${state.busy ? "disabled" : ""}>库存估值排序</button><button data-action="refresh-price">刷新估值</button></div>
       <div class="mwi-sale-batch-note">${valuation ? `按买一快照估算库存税后 ${formatCoins(valuation.stockTotal)}；${valuation.missingBid} 项无买单，${valuation.unknownStock} 项库存未读。` : "估值数据尚未读取。"} 此处快照仅用于估值，提交价格使用当前订单簿。</div></details>
       <div class="mwi-sale-msg" role="status">${escapeHtml(state.message || state.collectionError)}</div></div>` : ""}`;
@@ -2088,7 +2141,8 @@
     const panel = allPanels.find((candidate) =>
       candidate.closest('[class*="MainPanel_marketplaceModal__"]') && isMarketPanelOpen(candidate));
     let nav = document.getElementById(MARKET_NAV_ID);
-    if (!saleMarketSession || !state.queue.length) {
+    const entries = visibleQueueEntries(inventory);
+    if (!saleMarketSession || !entries.length) {
       nav?.remove();
       return;
     }
@@ -2112,25 +2166,25 @@
     const signature = JSON.stringify({
       current: state.current,
       busy: state.busy,
-      queue: state.queue.map(({ itemHrid, enhancementLevel, name, count, iconHref }) =>
-        [itemHrid, enhancementLevel, name, count, iconHref,
+      queue: entries.map(({ item: { itemHrid, enhancementLevel, name, count, iconHref }, index }) =>
+        [index, itemHrid, enhancementLevel, name, count, iconHref,
           inventoryText({ itemHrid, enhancementLevel }, inventory),
           bestBid({ itemHrid, enhancementLevel })]),
     });
     if (nav.dataset.signature !== signature) {
       nav.innerHTML = `
-        <span class="mwi-sale-market-progress" title="${valuation ? `掉落税后 ${valuation.dropTotal.toLocaleString("zh-CN")}；库存税后 ${valuation.stockTotal.toLocaleString("zh-CN")} 金币${valuation.unknownStock ? `（${valuation.unknownStock} 件库存未知，仅已知部分）` : ""}；${valuation.missingBid} 件无买单` : "行情加载中"}">待售 ${state.queue.length}${valuation ? ` · 掉落 ${formatCoins(valuation.dropTotal)} / 库存 ${valuation.unknownStock ? "已知 " : ""}${valuation.approximateStock ? "≈" : ""}${formatCoins(valuation.stockTotal)}` : ""}</span>
-        <div class="mwi-sale-market-items">${state.queue.map((item, index) =>
+        <span class="mwi-sale-market-progress" title="${valuation ? `掉落税后 ${valuation.dropTotal.toLocaleString("zh-CN")}；库存税后 ${valuation.stockTotal.toLocaleString("zh-CN")} 金币${valuation.unknownStock ? `（${valuation.unknownStock} 件库存未知，仅已知部分）` : ""}；${valuation.missingBid} 件无买单` : "行情加载中"}">待售 ${entries.length}${valuation ? ` · 掉落 ${formatCoins(valuation.dropTotal)} / 库存 ${valuation.unknownStock ? "已知 " : ""}${valuation.approximateStock ? "≈" : ""}${formatCoins(valuation.stockTotal)}` : ""}</span>
+        <div class="mwi-sale-market-items">${entries.map(({ item, index }) =>
           `<button class="mwi-sale-market-item" type="button" data-index="${index}" data-current="${index === state.current}" title="${escapeHtml(item.name)} · 掉落 ${item.count} · 库存 ${inventoryText(item, inventory)} · 右卖 ${bestBid(item) == null ? "无买单" : formatCoins(bestBid(item))} · 掉落税后 ${netUnitPrice(item) == null ? "—" : formatCoins(netUnitPrice(item) * item.count)} · 库存税后 ${netUnitPrice(item) == null || inventoryQuantity(item, inventory) == null ? "—" : `${inventory?.approximateKeys?.has(itemKey(item)) ? "≈" : ""}${formatCoins(netUnitPrice(item) * inventoryQuantity(item, inventory))}`}" ${state.busy ? "disabled" : ""}>${iconMarkup(item)}<span class="mwi-sale-stock-badge">${inventoryShortText(item, inventory)}</span></button>`
         ).join("")}</div>
         <button class="mwi-sale-market-remove" type="button" ${state.busy ? "disabled" : ""}>删除当前</button>
-        <button class="mwi-sale-market-next" type="button" ${state.busy || state.queue.length < 2 ? "disabled" : ""}>下一项 ›</button>
+        <button class="mwi-sale-market-next" type="button" ${state.busy || entries.length < 2 ? "disabled" : ""}>下一项 ›</button>
       `;
       nav.querySelectorAll(".mwi-sale-market-item").forEach((button) => {
         button.addEventListener("click", () => selectAndOpenMarket(Number(button.dataset.index) || 0));
       });
       nav.querySelector(".mwi-sale-market-remove").addEventListener("click", removeCurrent);
-      nav.querySelector(".mwi-sale-market-next").addEventListener("click", () => selectAndOpenMarket(state.current + 1));
+      nav.querySelector(".mwi-sale-market-next").addEventListener("click", () => moveCurrent(1));
       nav.dataset.signature = signature;
     }
 
@@ -2155,6 +2209,8 @@
 
   function refreshInventoryDisplay() {
     const inventory = getInventoryCounts();
+    clearHiddenSelections(inventory);
+    if (inventoryVisibilityKey(inventory) !== inventoryVisibility) { render(); return; }
     const current = getCurrent();
     const root = document.getElementById(ROOT_ID);
     if (batch.phase === "idle") {
