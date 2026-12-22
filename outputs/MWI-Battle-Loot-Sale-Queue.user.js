@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MWI 战利品待售队列 - 智能出售
 // @namespace    https://github.com/yangjd0607/milkywayidle_plugins/battle-loot-sale
-// @version      20261221.0.10.5
+// @version      20261221.0.10.6
 // @author       NoTimeee
 // @description  自动读取服务器累计战斗掉落，补齐离线战利品；普通物品图标右下角显示数量，按合法最优卖价与价格档总量智能出售，一次确认，默认实际库存。
 // @license      MIT
@@ -43,7 +43,7 @@
 
   const INSTANCE_ATTRIBUTE = "data-mwi-battle-loot-smart-sale";
   if (document.documentElement.hasAttribute(INSTANCE_ATTRIBUTE)) return;
-  document.documentElement.setAttribute(INSTANCE_ATTRIBUTE, "20261221.0.10.5");
+  document.documentElement.setAttribute(INSTANCE_ATTRIBUTE, "20261221.0.10.6");
 
   const STYLE_ID = "mwi-battle-loot-sale-queue-style";
   const ROOT_ID = "mwi-battle-loot-sale-queue";
@@ -227,7 +227,6 @@
       state.lootLogSeen = saved?.lootLogSeen && typeof saved.lootLogSeen === "object" ? saved.lootLogSeen : {};
       state.lootLogMigrated = saved?.lootLogMigrated === true;
       state.deferredLoot = Array.isArray(saved?.deferredLoot) ? saved.deferredLoot : [];
-      state.selectedKeys = new Set(state.queue.filter((item) => !state.keepKeys.has(itemKey(item))).map(itemKey));
       state.current = Math.min(
         Math.max(0, Number(saved?.current) || 0),
         Math.max(0, state.queue.length - 1),
@@ -1250,7 +1249,6 @@
   }
 
   function mergeCollectedItems(items) {
-    const core = findTradeCore();
     for (const item of items) {
       const key = itemKey(item);
       const old = state.queue.find((candidate) => itemKey(candidate) === key);
@@ -1259,7 +1257,6 @@
         old.updatedAt = Date.now();
       } else {
         state.queue.push({ ...item, updatedAt: Date.now() });
-        if (!state.keepKeys.has(key) && core && !tradeItemProblem(core, item)) state.selectedKeys.add(key);
       }
     }
     syncDefaultOrder();
@@ -1726,9 +1723,9 @@
       #${ROOT_ID} .mwi-sale-tile-hit .mwi-sale-icon{width:70%;height:70%;pointer-events:none}
       #${ROOT_ID} .mwi-sale-tile-hit input[type="checkbox"]{position:absolute;inset:0;box-sizing:border-box;width:100%;height:100%;margin:0;opacity:0;cursor:pointer}
       #${ROOT_ID} .mwi-sale-tile-hit input:disabled{cursor:default;pointer-events:none}
-      #${ROOT_ID} .mwi-sale-tile-check{position:absolute;left:2px;bottom:2px;display:grid;place-items:center;width:12px;height:12px;border:1px solid #a7b8de;border-radius:3px;background:#18233d;color:white;font-size:11px;line-height:1;pointer-events:none}
+      #${ROOT_ID} .mwi-sale-tile-check{position:absolute;left:2px;top:2px;display:grid;place-items:center;width:12px;height:12px;border:1px solid #a7b8de;border-radius:3px;background:#18233d;color:white;font-size:11px;line-height:1;pointer-events:none}
       #${ROOT_ID} .mwi-sale-corner-count{position:absolute;bottom:0;right:0;z-index:1;max-width:100%;box-sizing:border-box;padding:0 3px;border-radius:4px 0 5px 0;background:rgba(12,20,39,.94);color:#ffe7aa;font-size:10px;line-height:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none}
-      #${ROOT_ID} .mwi-sale-tile-kept{position:absolute;left:2px;top:1px;color:#d8d4bd;font-size:11px;pointer-events:none}
+      #${ROOT_ID} .mwi-sale-tile-kept{position:absolute;left:2px;bottom:1px;color:#d8d4bd;font-size:11px;pointer-events:none}
       #${MARKET_NAV_ID} .mwi-sale-stock-badge{bottom:0;right:0;top:auto}
       @media(max-width:580px){#${MARKET_NAV_ID} .mwi-sale-market-remove{display:none}#${MARKET_NAV_ID} .mwi-sale-market-progress{font-size:11px}}
     `;
@@ -1914,8 +1911,6 @@
     const key = itemKey(item);
     if (state.keepKeys.has(key)) {
       state.keepKeys.delete(key);
-      const core = findTradeCore();
-      if (core && !tradeItemProblem(core, item)) state.selectedKeys.add(key);
     } else {
       state.keepKeys.add(key);
       state.selectedKeys.delete(key);
@@ -1939,7 +1934,7 @@
     const inventory = getInventoryCounts();
     panel.innerHTML = `<section aria-label="智能出售图标">
       <h3>${preview ? "核对后一次确认" : batch.phase === "preparing" ? "读取报价中" : batch.phase === "running" ? "正在处理" : "处理结果"}</h3>
-      <div class="mwi-batch-note">右下角为本次数量，默认全部准确库存；点图标勾选，悬停看完整报价；用上方按钮修改当前数量或保留物品。</div>
+      <div class="mwi-batch-note">默认不勾选，点图标选择要出售的物品；左上角显示勾选，右下角为本次数量。数量默认全部准确库存，可用上方按钮修改。</div>
       <div class="mwi-batch-scroll mwi-sale-icon-grid">${batch.rows.map((row, index) => iconTileMarkup(row, index, inventory, row)).join("")}</div>
       ${preview ? '<div class="mwi-batch-note" data-batch-total></div>' : ""}
       <div class="mwi-batch-note mwi-batch-warn" role="status">${escapeHtml(batch.summary)}</div>
