@@ -1,9 +1,9 @@
 // ==UserScript==
 // @name         MWI 战利品待售队列 - 智能出售
 // @namespace    https://github.com/yangjd0607/milkywayidle_plugins/battle-loot-sale
-// @version      20261221.0.10.4
+// @version      20261221.0.10.5
 // @author       NoTimeee
-// @description  自动收集普通战斗掉落，清单内核对数量并一次确认；按合法最优卖价、左右一价格档总量智能选择挂单或成交。默认按实际库存，支持按角色保留物品和配置策略。
+// @description  自动读取服务器累计战斗掉落，补齐离线战利品；普通物品图标右下角显示数量，按合法最优卖价与价格档总量智能出售，一次确认，默认实际库存。
 // @license      MIT
 // @match        https://www.milkywayidlecn.com/game*
 // @match        https://www.milkywayidle.com/game*
@@ -43,7 +43,7 @@
 
   const INSTANCE_ATTRIBUTE = "data-mwi-battle-loot-smart-sale";
   if (document.documentElement.hasAttribute(INSTANCE_ATTRIBUTE)) return;
-  document.documentElement.setAttribute(INSTANCE_ATTRIBUTE, "20261221.0.10.4");
+  document.documentElement.setAttribute(INSTANCE_ATTRIBUTE, "20261221.0.10.5");
 
   const STYLE_ID = "mwi-battle-loot-sale-queue-style";
   const ROOT_ID = "mwi-battle-loot-sale-queue";
@@ -75,6 +75,8 @@
     settings: { ratioPercent: 80, bidThreshold: 500, autoCollect: true },
     lootScope: "",
     lootSeen: {},
+    lootLogSeen: {},
+    lootLogMigrated: false,
     deferredLoot: [],
     collectionError: "",
   };
@@ -99,7 +101,8 @@
   let saleMarketSessionStartedAt = 0;
   let saleMarketModalSeen = false;
   let collectionConnection = null;
-  let collectionInventory = new Map();
+  const LOOT_LOG_INTERVAL = 30000;
+  const collection = { pending: null, nextReadAt: 0, lastReadAt: 0, lastRequestAt: 0, generation: 0 };
   let previewTimer = 0;
   let initCache = null;
   let initCacheSource = null;
@@ -200,6 +203,8 @@
     state.settings = { ratioPercent: 80, bidThreshold: 500, autoCollect: true };
     state.lootScope = "";
     state.lootSeen = {};
+    state.lootLogSeen = {};
+    state.lootLogMigrated = false;
     state.deferredLoot = [];
     state.collectionError = "";
     state.pendingTrade = null;
@@ -219,6 +224,8 @@
       state.settings.autoCollect = saved?.settings?.autoCollect !== false;
       state.lootScope = typeof saved?.lootScope === "string" ? saved.lootScope : "";
       state.lootSeen = saved?.lootSeen && typeof saved.lootSeen === "object" ? saved.lootSeen : {};
+      state.lootLogSeen = saved?.lootLogSeen && typeof saved.lootLogSeen === "object" ? saved.lootLogSeen : {};
+      state.lootLogMigrated = saved?.lootLogMigrated === true;
       state.deferredLoot = Array.isArray(saved?.deferredLoot) ? saved.deferredLoot : [];
       state.selectedKeys = new Set(state.queue.filter((item) => !state.keepKeys.has(itemKey(item))).map(itemKey));
       state.current = Math.min(
@@ -248,6 +255,8 @@
       settings: state.settings,
       lootScope: state.lootScope,
       lootSeen: state.lootSeen,
+      lootLogSeen: state.lootLogSeen,
+      lootLogMigrated: state.lootLogMigrated,
       deferredLoot: state.deferredLoot,
     }));
   }
@@ -442,7 +451,7 @@
     for (const node of [document.querySelector('[class*="GamePage_gamePage"]'),
       document.querySelector('[class*="Inventory_inventory"]')]) {
       for (let fiber = findReactFiber(node), depth = 0; fiber && depth < 250; fiber = fiber.return, depth += 1) {
-        if (usable(fiber.stateNode)) return fiber.stateNode;
+        if (usable(fiber.stateNode)) { liveItemHost = fiber.stateNode; return liveItemHost; }
       }
     }
     return null;
@@ -773,6 +782,7 @@
 
   async function prepareBatch(mode = "listing") {
     if (state.busy || state.pendingTrade || !state.queue.length || mode !== "listing") return;
+    if (collection.pending) { setMessage("正在获取累计战利品，请稍候。", 3000); return; }
     const items = state.queue;
     const core = findTradeCore();
     Object.assign(batch, { phase: "preparing", mode, rows: items.map((item) => ({
@@ -1239,10 +1249,6 @@
     return fallbackOpenMarketplace(item);
   }
 
-  function lootScope(action = liveItemHost?.state?.characterActions?.[0]) {
-    return action?.id != null ? `action:${action.id}` : "";
-  }
-
   function mergeCollectedItems(items) {
     const core = findTradeCore();
     for (const item of items) {
@@ -1259,35 +1265,85 @@
     syncDefaultOrder();
   }
 
-  function recordCollectedItems(items, scope, cumulative = false) {
-    if (!scope || state.characterKey === "default") return 0;
-    if (scope !== state.lootScope) { state.lootScope = scope; state.lootSeen = {}; }
-    const details = liveItemHost?.state?.itemDetailDict || getItemDetailMap();
-    if (!details) return 0;
-    const fresh = [];
-    for (const item of items) {
-      const count = Number(item.count);
-      if (Number(item.enhancementLevel || 0) !== 0 || !Number.isSafeInteger(count) || count <= 0
-        || item.countIsExact === false || item.itemHrid === "/items/coin" || !details[item.itemHrid]?.isTradable) continue;
-      const key = itemKey(item);
-      const previous = Number(state.lootSeen[key]) || 0;
-      const next = cumulative ? count : previous + count;
-      if (!Number.isSafeInteger(next)) continue;
-      // Within one action, a fetched snapshot can lag behind a recent loot
-      // event. Never treat that as a reset. A new action ID resets the scope.
-      if (cumulative && next < previous) continue;
-      const delta = next - previous;
-      state.lootSeen[key] = next;
-      if (delta <= 0) continue;
-      const detail = details[item.itemHrid];
-      const translated = liveItemHost?.props?.t?.(`itemNames.${item.itemHrid}`);
-      fresh.push({ itemHrid: item.itemHrid, enhancementLevel: 0, count: delta, countIsExact: true,
-        name: item.name || translated || detail.name || item.itemHrid, iconHref: iconHrefFor(item) });
+  function collectLootLog(log, core, baselineOnly = false) {
+    if (!Array.isArray(log)) throw new Error("累计掉落日志格式未确认");
+    const init = getInitData();
+    if (!init?.itemDetailMap || !init?.actionDetailMap) throw new Error("游戏物品或动作定义尚未就绪");
+    const checkpoints = { ...state.lootLogSeen };
+    const fresh = new Map();
+    let records = 0;
+    for (const entry of log) {
+      if (!isCombatAction(entry)) continue;
+      const start = new Date(entry.startTime).getTime();
+      if (entry.startTime == null || !Number.isFinite(start) || !entry.drops || typeof entry.drops !== "object" || Array.isArray(entry.drops)) {
+        throw new Error("战斗掉落日志缺少准确开始时间或累计数量");
+      }
+      // Native LootLogPanel reads drops as { '/items/...::level': count }.
+      // Mutable endTime/actionCount must never form part of the identity.
+      const recordKey = JSON.stringify([entry.actionHrid, start, entry.difficultyTier ?? 0,
+        entry.partyId ?? 0, entry.primaryItemHash ?? "", entry.secondaryItemHash ?? ""]);
+      const previous = checkpoints[recordKey] || {};
+      const next = { ...previous };
+      records += 1;
+      for (const [hash, rawCount] of Object.entries(entry.drops)) {
+        const [itemHrid, rawLevel] = hash.split("::");
+        if (rawLevel !== "0" || itemHrid === "/items/coin" || !init.itemDetailMap[itemHrid]?.isTradable) continue;
+        const count = Number(rawCount);
+        if (!Number.isSafeInteger(count) || count < 0) throw new Error("累计战斗掉落数量无法准确读取");
+        const item = { itemHrid, enhancementLevel: 0 };
+        const key = itemKey(item);
+        const oldCount = Number(previous[key]) || 0;
+        next[key] = Math.max(oldCount, count);
+        const delta = count - oldCount;
+        if (delta <= 0 || baselineOnly) continue;
+        const stock = exactTradeStock(core, item);
+        if (stock == null) throw new Error("准确库存尚未就绪，稍后重新获取累计掉落");
+        // Retained history may include loot that was already sold or consumed.
+        // Checkpoint it, but do not create a sellable item with no inventory.
+        if (stock <= 0) continue;
+        const existing = fresh.get(key);
+        if (existing) {
+          existing.count += delta;
+          if (!Number.isSafeInteger(existing.count)) throw new Error("累计掉落数量超出准确计算范围");
+        } else {
+          const translated = core.props?.t?.(`itemNames.${itemHrid}`);
+          fresh.set(key, { ...item, count: delta, countIsExact: true,
+            name: translated || init.itemDetailMap[itemHrid].name || itemHrid, iconHref: iconHrefFor(item) });
+        }
+      }
+      checkpoints[recordKey] = next;
     }
-    if (state.busy) state.deferredLoot.push(...fresh);
-    else mergeCollectedItems(fresh);
-    saveState();
-    return fresh.length;
+    if (!state.lootLogMigrated && !baselineOnly) {
+      // One-time migration from .4: online drops already in the queue or in
+      // the current action checkpoint must not be added a second time.
+      const pendingCounts = new Map();
+      for (const item of [...state.queue, ...state.deferredLoot]) {
+        const key = itemKey(item);
+        pendingCounts.set(key, (pendingCounts.get(key) || 0) + Number(item.count || 0));
+      }
+      const action = core.state.characterActions?.[0];
+      const sameAction = action?.id != null && state.lootScope === `action:${action.id}`;
+      for (const [key, item] of fresh) {
+        const credit = Math.max(pendingCounts.get(key) || 0, sameAction ? Number(state.lootSeen[key]) || 0 : 0);
+        item.count = Math.max(0, item.count - credit);
+        if (!item.count) fresh.delete(key);
+      }
+    }
+    const items = [...fresh.values()];
+    const saved = { lootLogSeen: state.lootLogSeen, lootLogMigrated: state.lootLogMigrated,
+      queue: state.queue, deferredLoot: state.deferredLoot, selectedKeys: state.selectedKeys, defaultOrder: state.defaultOrder };
+    try {
+      state.lootLogSeen = checkpoints;
+      state.lootLogMigrated = true;
+      if (state.busy) state.deferredLoot = [...state.deferredLoot, ...items];
+      else {
+        state.queue = state.queue.map((item) => ({ ...item }));
+        state.selectedKeys = new Set(state.selectedKeys);
+        mergeCollectedItems(items);
+      }
+      saveState();
+    } catch (error) { Object.assign(state, saved); throw error; }
+    return { added: items.length, records, baselineOnly };
   }
 
   function flushDeferredLoot() {
@@ -1297,83 +1353,129 @@
     saveState();
   }
 
-  function collectionMessage(event) {
-    try {
-      if (getCharacterKey() !== state.characterKey || String(liveItemHost?.state?.character?.id) !== state.characterKey) return;
-      const data = JSON.parse(event.data);
-      if (!Array.isArray(data.endCharacterItems)) return;
-      const drops = [];
-      // Mirror every inventory update, so purchases/claims do not later look
-      // like combat loot. Reading never replaces a socket or a game handler.
-      for (const item of data.endCharacterItems) {
-        const oldCount = collectionInventory.get(item.hash) || 0;
-        const count = Number(item.count);
-        const inInventory = item.itemLocationHrid === "/item_locations/inventory";
-        if (data.type === "action_completed" && isCombatAction(data.endCharacterAction)
-          && inInventory && Number.isSafeInteger(count) && count > oldCount) drops.push({ ...item, count: count - oldCount });
-        if (inInventory && Number.isSafeInteger(count) && count >= 0) collectionInventory.set(item.hash, count);
-        else collectionInventory.delete(item.hash);
-      }
-      if (state.settings.autoCollect && drops.length) {
-        recordCollectedItems(drops, lootScope(data.endCharacterAction));
-        scheduleQueuePreview();
-      }
-    } catch (error) {
-      if (error instanceof SyntaxError) return;
-      state.collectionError = `自动收集未保存：${error.message}`;
+  function collectionStatusText() {
+    if (collection.pending) return "正在从服务器读取累计战斗掉落（包含离线记录）…";
+    if (!state.settings.autoCollect) return "自动获取已关闭，可点“刷新掉落”手动读取累计战利品。";
+    if (state.collectionError) return state.collectionError;
+    if (state.deferredLoot.length) {
+      const count = new Set(state.deferredLoot.map(itemKey)).size;
+      return `已自动获取 ${count} 类新增掉落，点“刷新掉落”更新当前预览后合入。`;
     }
+    return collection.lastReadAt ? `累计战利品已同步 ${new Date(collection.lastReadAt).toLocaleTimeString("zh-CN")}；每30秒自动更新。`
+      : "等待游戏连接，随后自动获取服务器保存的累计战利品。";
+  }
+
+  function updateCollectionStatus() {
+    const value = collectionStatusText();
+    for (const node of document.querySelectorAll(`#${ROOT_ID} [data-collection-status]`)) {
+      if (node.textContent !== value) node.textContent = value;
+    }
+    syncBattleAddButton();
+  }
+
+  function settleLootRead(request, error, result) {
+    if (collection.pending !== request) return;
+    clearTimeout(request.timer);
+    collection.pending = null;
+    collection.nextReadAt = Date.now() + (error ? 15000 : LOOT_LOG_INTERVAL);
+    if (error) {
+      state.collectionError = `累计战利品获取失败：${error.message}`;
+      request.reject(error);
+    } else {
+      collection.lastReadAt = Date.now();
+      state.collectionError = "";
+      request.resolve(result);
+    }
+    updateCollectionStatus();
+  }
+
+  function collectionMessage(event) {
+    let data;
+    try { data = JSON.parse(event.data); } catch (_) { return; }
+    if (data.type !== "loot_log_updated") return;
+    const core = liveItemHost;
+    if (event.currentTarget !== collectionConnection || core?.state?.gameConn !== collectionConnection
+      || getCharacterKey() !== state.characterKey || String(core?.state?.character?.id) !== state.characterKey) return;
+    const request = collection.pending;
+    if (!state.settings.autoCollect && !request?.manual) {
+      if (request) settleLootRead(request, null, { added: 0, records: 0 });
+      return;
+    }
+    try {
+      const baselineOnly = !!request && request.generation !== collection.generation;
+      const result = collectLootLog(data.lootLog, core, baselineOnly);
+      if (request) settleLootRead(request, null, result);
+      else { collection.lastReadAt = Date.now(); state.collectionError = ""; updateCollectionStatus(); }
+      if (!baselineOnly && (result.added || (state.expanded && batch.phase === "idle"))) scheduleQueuePreview();
+    } catch (error) {
+      if (request) settleLootRead(request, error);
+      else { state.collectionError = `累计战利品读取失败：${error.message}`; updateCollectionStatus(); }
+    }
+  }
+
+  function collectionClosed(event) {
+    if (event.currentTarget !== collectionConnection) return;
+    if (collection.pending) settleLootRead(collection.pending, new Error("游戏连接中断，重连后将重新获取"));
+  }
+
+  function disconnectCollection() {
+    if (collection.pending) settleLootRead(collection.pending, new Error("角色或连接已变化"));
+    collectionConnection?.removeEventListener("message", collectionMessage);
+    collectionConnection?.removeEventListener("close", collectionClosed);
+    collectionConnection?.removeEventListener("error", collectionClosed);
+    collectionConnection = null;
+    collection.nextReadAt = 0;
+    collection.lastReadAt = 0;
+    collection.lastRequestAt = 0;
   }
 
   function syncCollectionConnection() {
     const core = findTradeCore();
     const connection = core?.state?.gameConn;
-    if (!core || core.state?.isLoading || String(core.state?.character?.id) !== state.characterKey
-      || !connection || connection.readyState !== 1 || connection === collectionConnection) return;
-    collectionConnection?.removeEventListener("message", collectionMessage);
-    collectionConnection = connection;
-    const source = core.state.characterItemMap;
-    const owned = source?.values ? [...source.values()] : Object.values(source || {});
-    collectionInventory = new Map(owned.filter((item) => item.itemLocationHrid === "/item_locations/inventory")
-      .map((item) => [item.hash, Number(item.count)]));
-    connection.addEventListener("message", collectionMessage);
-  }
-
-  function collectLootSnapshot(manual = false) {
-    const core = findTradeCore();
-    const unit = core?.state?.battleUnitViewed;
-    let currentView = false;
-    const anchor = document.querySelector('[class*="BattlePanel_battleUnitBattleInfo"]');
-    for (let fiber = findReactFiber(anchor), depth = 0; fiber && depth < 80; fiber = fiber.return, depth += 1) {
-      const host = fiber.stateNode;
-      if (host?.props?.battleUnitViewed === unit && host.state?.battleUnitModalBattleId === core?.state?.battleId) {
-        currentView = true; break;
-      }
+    if (!core || core.state?.isLoading || core.state?.isConnecting || core.state?.isFullDisconnected
+      || String(core.state?.character?.id) !== state.characterKey || !core.state.characterItemMap
+      || !connection || connection.readyState !== 1) return null;
+    liveItemHost = core;
+    if (connection !== collectionConnection) {
+      disconnectCollection();
+      collectionConnection = connection;
+      connection.addEventListener("message", collectionMessage);
+      connection.addEventListener("close", collectionClosed);
+      connection.addEventListener("error", collectionClosed);
     }
-    let items;
-    if (currentView && String(core?.state?.character?.id) === state.characterKey
-      && isCombatAction(core.state.characterActions?.[0]) && unit?.isPlayer
-      && String(unit.character?.id) === state.characterKey && unit.totalLootMap) {
-      items = Object.values(unit.totalLootMap);
-    } else if (manual) {
-      // A visible battle-loot view must be confirmed as this character's view.
-      throw new Error("请先打开当前普通战斗中自己角色的掉落窗口，以补充准确累计掉落");
-    } else return 0;
-    const scope = lootScope();
-    if (!scope) { if (manual) throw new Error("当前战斗记录归属未确认，请在战斗中刷新掉落"); return 0; }
-    // battleUnitViewed is a fetched snapshot, not a live cumulative counter.
-    // Only a newly fetched object is imported; stale snapshots must not reset
-    // the baseline after a newer action_completed message has arrived.
-    if (unit === lastLootSnapshot) return 0;
-    lastLootSnapshot = unit;
-    return recordCollectedItems(items, scope, true);
+    return core;
   }
 
-  let lastLootSnapshot = null;
+  function requestLootLog(manual = false) {
+    if (collection.pending) {
+      if (manual) collection.pending.manual = true;
+      return collection.pending.promise;
+    }
+    const core = syncCollectionConnection();
+    if (!core) return Promise.reject(new Error("游戏连接尚未就绪"));
+    if (typeof core.handleGetLootLog !== "function") return Promise.reject(new Error("未找到原生累计掉落读取入口"));
+    if (["preparing", "running"].includes(batch.phase)) return Promise.reject(new Error("请等待当前报价读取或交易结束"));
+    if (Date.now() - collection.lastRequestAt < 5000) return Promise.reject(new Error("请间隔5秒后再刷新累计掉落"));
+    let resolve, reject;
+    const promise = new Promise((ok, fail) => { resolve = ok; reject = fail; });
+    const request = { promise, resolve, reject, manual, generation: collection.generation,
+      characterKey: state.characterKey, connection: collectionConnection, timer: 0 };
+    collection.pending = request;
+    collection.lastRequestAt = Date.now();
+    collection.nextReadAt = Date.now() + LOOT_LOG_INTERVAL;
+    request.timer = setTimeout(() => settleLootRead(request, new Error("服务器累计掉落读取超时")), 10000);
+    updateCollectionStatus();
+    // This is the native Loot & XP Log read request. Unlike view_battle_unit,
+    // its normal response does not open a battle-unit popup or change tabs.
+    try { core.handleGetLootLog(); } catch (error) { settleLootRead(request, error); }
+    return promise;
+  }
 
   function scheduleQueuePreview() {
     clearTimeout(previewTimer);
     previewTimer = setTimeout(() => {
       if (state.busy) return;
+      if (collection.pending) { render(); return; }
       batch.phase = "idle";
       batch.rows = [];
       render();
@@ -1382,13 +1484,19 @@
   }
 
   async function addLootToQueue() {
-    if (state.busy) return;
+    if (["preparing", "running"].includes(batch.phase) || (state.busy && batch.phase !== "preview")) return;
+    if (batch.phase === "preview") closeBatch();
+    state.expanded = true;
+    const characterKey = state.characterKey;
+    render();
     try {
-      const count = collectLootSnapshot(true);
-      state.expanded = true;
-      setMessage(count ? `已补充 ${count} 类新掉落` : "掉落记录已读取，没有重复加入旧掉落", 4000);
+      const result = await requestLootLog(true);
+      if (state.characterKey !== characterKey) return;
+      setMessage(result.added ? `已补充 ${result.added} 类累计战利品` : "累计战利品已同步，旧记录未重复加入", 4000);
       scheduleQueuePreview();
-    } catch (error) { setMessage(error.message, 5000); }
+    } catch (error) {
+      if (state.characterKey === characterKey) setMessage(`获取累计战利品失败：${error.message}`, 5000);
+    }
   }
 
   async function openCurrent() {
@@ -1493,6 +1601,7 @@
   }
 
   function finishClearQueue() {
+    collection.generation += 1;
     state.queue = [];
     state.deferredLoot = [];
     state.selectedKeys.clear();
@@ -1618,9 +1727,9 @@
       #${ROOT_ID} .mwi-sale-tile-hit input[type="checkbox"]{position:absolute;inset:0;box-sizing:border-box;width:100%;height:100%;margin:0;opacity:0;cursor:pointer}
       #${ROOT_ID} .mwi-sale-tile-hit input:disabled{cursor:default;pointer-events:none}
       #${ROOT_ID} .mwi-sale-tile-check{position:absolute;left:2px;bottom:2px;display:grid;place-items:center;width:12px;height:12px;border:1px solid #a7b8de;border-radius:3px;background:#18233d;color:white;font-size:11px;line-height:1;pointer-events:none}
-      #${ROOT_ID} .mwi-sale-corner-count{position:absolute;top:0;right:0;z-index:1;max-width:100%;box-sizing:border-box;padding:0 3px;border-radius:0 5px 0 4px;background:rgba(12,20,39,.94);color:#ffe7aa;font-size:10px;line-height:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none}
+      #${ROOT_ID} .mwi-sale-corner-count{position:absolute;bottom:0;right:0;z-index:1;max-width:100%;box-sizing:border-box;padding:0 3px;border-radius:4px 0 5px 0;background:rgba(12,20,39,.94);color:#ffe7aa;font-size:10px;line-height:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none}
       #${ROOT_ID} .mwi-sale-tile-kept{position:absolute;left:2px;top:1px;color:#d8d4bd;font-size:11px;pointer-events:none}
-      #${MARKET_NAV_ID} .mwi-sale-stock-badge{top:0;right:0;bottom:auto}
+      #${MARKET_NAV_ID} .mwi-sale-stock-badge{bottom:0;right:0;top:auto}
       @media(max-width:580px){#${MARKET_NAV_ID} .mwi-sale-market-remove{display:none}#${MARKET_NAV_ID} .mwi-sale-market-progress{font-size:11px}}
     `;
     document.head.appendChild(style);
@@ -1830,7 +1939,7 @@
     const inventory = getInventoryCounts();
     panel.innerHTML = `<section aria-label="智能出售图标">
       <h3>${preview ? "核对后一次确认" : batch.phase === "preparing" ? "读取报价中" : batch.phase === "running" ? "正在处理" : "处理结果"}</h3>
-      <div class="mwi-batch-note">右上角为本次数量，默认全部准确库存；点图标勾选，悬停看完整报价；用上方按钮修改当前数量或保留物品。</div>
+      <div class="mwi-batch-note">右下角为本次数量，默认全部准确库存；点图标勾选，悬停看完整报价；用上方按钮修改当前数量或保留物品。</div>
       <div class="mwi-batch-scroll mwi-sale-icon-grid">${batch.rows.map((row, index) => iconTileMarkup(row, index, inventory, row)).join("")}</div>
       ${preview ? '<div class="mwi-batch-note" data-batch-total></div>' : ""}
       <div class="mwi-batch-note mwi-batch-warn" role="status">${escapeHtml(batch.summary)}</div>
@@ -1870,8 +1979,9 @@
       <div class="mwi-sale-policy"><label>排队比例 <input type="number" data-setting="ratioPercent" min="0" step="0.1" value="${state.settings.ratioPercent}" ${working ? "disabled" : ""}> %</label>
       <label>右一数量＜ <input type="number" data-setting="bidThreshold" min="0" step="1" value="${state.settings.bidThreshold}" ${working ? "disabled" : ""}></label>
       <label><input type="checkbox" data-setting="autoCollect" ${state.settings.autoCollect ? "checked" : ""} ${working ? "disabled" : ""}>自动收集</label></div>
+      <div class="mwi-sale-batch-note" data-collection-status role="status">${escapeHtml(collectionStatusText())}</div>
       <div class="mwi-sale-batch-note">最优价高于右一直接挂单；等于右一时，左一总量≥右一总量×${state.settings.ratioPercent}% 或右一总量＜${state.settings.bidThreshold}，挂右一；否则左一排队。</div>
-      <div class="mwi-sale-select-row"><button type="button" data-action="select-all" ${working ? "disabled" : ""}>全选</button><button type="button" data-action="select-invert" ${working ? "disabled" : ""}>反选</button><button type="button" data-action="select-none" ${working ? "disabled" : ""}>取消全选</button><button type="button" data-action="edit-quantity">修改数量</button><button type="button" data-action="keep-current">保留当前</button><button type="button" data-action="collect" ${state.busy ? "disabled" : ""}>刷新掉落</button><button type="button" data-action="clear" ${batch.phase === "running" || (state.busy && !["preparing", "preview"].includes(batch.phase)) || (!state.queue.length && !state.deferredLoot.length) ? "disabled" : ""}>清空待售</button></div>
+      <div class="mwi-sale-select-row"><button type="button" data-action="select-all" ${working ? "disabled" : ""}>全选</button><button type="button" data-action="select-invert" ${working ? "disabled" : ""}>反选</button><button type="button" data-action="select-none" ${working ? "disabled" : ""}>取消全选</button><button type="button" data-action="edit-quantity">修改数量</button><button type="button" data-action="keep-current">保留当前</button><button type="button" data-action="collect" ${working || collection.pending ? "disabled" : ""}>刷新掉落</button><button type="button" data-action="clear" ${batch.phase === "running" || (state.busy && !["preparing", "preview"].includes(batch.phase)) || (!state.queue.length && !state.deferredLoot.length) ? "disabled" : ""}>清空待售</button></div>
       ${hasBatch ? `<div id="${BATCH_PANEL_ID}"></div>` : `${state.queue.length ? idleIconGridMarkup(inventory) : '<div class="mwi-sale-batch-note">等待普通战斗掉落。自动收集只加入待售，不会自动交易。</div>'}${state.queue.length ? `<div class="mwi-sale-row"><button data-action="preview" ${state.pendingTrade ? "disabled" : ""}>读取智能出售报价</button></div>` : ""}`}
       ${state.pendingTrade ? `<div class="mwi-sale-pending">${escapeHtml(state.pendingTrade.name)} 的上次操作待核对。请检查我的挂单和成交记录。<button type="button" data-action="acknowledge-trade" ${state.busy ? "disabled" : ""}>已核对：解除保护并移除该项</button></div>` : ""}
       <details class="mwi-sale-more"><summary>更多操作与估值</summary><div class="mwi-sale-batch-note" data-current-name>${current ? `当前：${escapeHtml(current.name)}` : "队列为空"}</div>
@@ -1907,6 +2017,7 @@
         input.value = state.settings[key]; return;
       }
       state.settings[key] = value;
+      if (key === "autoCollect" && value) collection.nextReadAt = 0;
       saveState();
       if (batch.phase === "preview") closeBatch();
       scheduleQueuePreview();
@@ -1936,8 +2047,9 @@
       button.type = "button";
       button.addEventListener("click", addLootToQueue);
     }
-    if (button.disabled !== state.busy) button.disabled = state.busy;
-    const label = state.busy ? "战利品处理中…" : "⚔️ 战后处理 · 刷新掉落并查看清单";
+    const blocked = ["preparing", "running"].includes(batch.phase) || !!collection.pending;
+    if (button.disabled !== blocked) button.disabled = blocked;
+    const label = collection.pending ? "正在获取累计战利品…" : blocked ? "战利品处理中…" : "⚔️ 战后处理 · 获取累计战利品";
     if (button.textContent !== label) button.textContent = label;
     if (anchor.nextElementSibling !== button) anchor.insertAdjacentElement("afterend", button);
   }
@@ -2086,26 +2198,34 @@
         if (state.busy) { stopBatch(); return; }
         clearTimeout(previewTimer);
         clearTimeout(state.messageTimer);
-        collectionConnection?.removeEventListener("message", collectionMessage);
-        collectionConnection = null;
-        collectionInventory = new Map();
+        disconnectCollection();
         liveItemHost = null;
         lastItemSourceSearch = 0;
         cachedInventorySource = null;
         cachedInventoryCounts = null;
-        lastLootSnapshot = null;
         saleMarketSession = false;
         state.message = "";
         Object.assign(batch, { phase: "idle", rows: [], core: null, connection: null, stopped: false, cancelRead: null });
         loadState();
         render();
       }
-      syncCollectionConnection();
+      const core = syncCollectionConnection();
       let changed = false;
-      if (state.settings.autoCollect) changed = collectLootSnapshot() > 0;
+      if (core && state.settings.autoCollect && !collection.pending
+        && Date.now() >= Math.max(collection.nextReadAt, collection.lastRequestAt + 5000)
+        && !["preparing", "running"].includes(batch.phase)) {
+        const characterKey = state.characterKey;
+        requestLootLog().catch((error) => {
+          if (state.characterKey !== characterKey) return;
+          collection.nextReadAt = Date.now() + 15000;
+          state.collectionError = `累计战利品获取失败：${error.message}`;
+          updateCollectionStatus();
+        });
+      }
       if (!state.busy && state.deferredLoot.length) { flushDeferredLoot(); changed = true; }
       if (changed) scheduleQueuePreview();
       refreshInventoryDisplay();
+      updateCollectionStatus();
     } catch (error) {
       state.collectionError = `战利品读取未完成：${error.message}`;
       const message = document.getElementById(ROOT_ID)?.querySelector(".mwi-sale-msg");
@@ -2137,6 +2257,11 @@
   observer.observe(document.body, { childList: true, characterData: true, subtree: true });
   setInterval(serviceQueue, 1500);
   setInterval(refreshMarketData, 300000);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState !== "visible") return;
+    collection.nextReadAt = 0;
+    serviceQueue();
+  });
   window.addEventListener("resize", () => {
     const root = document.getElementById(ROOT_ID);
     if (root) placeWidget(root);
