@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MWI 战利品待售队列 - 智能出售
 // @namespace    https://github.com/yangjd0607/milkywayidle_plugins/battle-loot-sale
-// @version      20261221.0.10.8
+// @version      20261221.0.10.9
 // @author       NoTimeee
 // @description  自动读取服务器累计战斗掉落，补齐离线战利品；普通物品图标右下角显示数量，按合法最优卖价与价格档总量智能出售，一次确认，默认实际库存。
 // @license      MIT
@@ -9,6 +9,9 @@
 // @match        https://www.milkywayidle.com/game*
 // @run-at       document-idle
 // @grant        none
+// @sandbox      raw
+// @inject-into  page
+// @noframes
 // @downloadURL  https://raw.githubusercontent.com/yangjd0607/milkywayidle_plugins/master/outputs/MWI-Battle-Loot-Sale-Queue.user.js
 // @updateURL    https://raw.githubusercontent.com/yangjd0607/milkywayidle_plugins/master/outputs/MWI-Battle-Loot-Sale-Queue.user.js
 // ==/UserScript==
@@ -38,12 +41,33 @@
  * THE SOFTWARE.
  */
 
-(function () {
+((start) => {
+  "use strict";
+  // Mobile managers can share the DOM while isolating React and game globals.
+  // Confirm execution in the page world through a DOM acknowledgement.
+  const launcher = document.createElement("script");
+  const launcherId = `mwi-loot-sale-launch-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  launcher.id = launcherId;
+  const nonce = document.querySelector("script[nonce]")?.nonce;
+  if (nonce) launcher.nonce = nonce;
+  launcher.textContent = `;(${start.toString()})(${JSON.stringify(launcherId)});`;
+  let started = false;
+  try {
+    (document.head || document.documentElement).appendChild(launcher);
+    started = launcher.getAttribute("data-started") === "true";
+  } catch (_) {
+    // Keep managers that already execute in the page world working under CSP.
+  } finally { launcher.remove(); }
+  if (!started) start(null);
+})(function start(launcherId) {
   "use strict";
 
+  if (launcherId) document.getElementById(launcherId)?.setAttribute("data-started", "true");
   const INSTANCE_ATTRIBUTE = "data-mwi-battle-loot-smart-sale";
   if (document.documentElement.hasAttribute(INSTANCE_ATTRIBUTE)) return;
-  document.documentElement.setAttribute(INSTANCE_ATTRIBUTE, "20261221.0.10.8");
+  document.documentElement.setAttribute(INSTANCE_ATTRIBUTE, "20261221.0.10.9");
+  const pageWindow = window.wrappedJSObject || window;
+  const executionSource = launcherId ? "页面启动已确认" : "管理器执行，页面启动未确认";
 
   const STYLE_ID = "mwi-battle-loot-sale-queue-style";
   const ROOT_ID = "mwi-battle-loot-sale-queue";
@@ -85,7 +109,9 @@
     core: null, connection: null, characterKey: "", cancelRead: null,
     summary: "", createdAt: 0, clearRequested: false,
   };
-  let liveItemHost = null;
+  let coreRoot = null;
+  let corePath = null;
+  let coreReadSource = "等待游戏状态";
   let lastItemSourceSearch = 0;
   let cachedInventorySource = null;
   let cachedInventoryCounts = null;
@@ -107,7 +133,7 @@
   function getInitData() {
     const raw = localStorage.getItem("initClientData");
     if (raw && raw === initCacheSource && initCache) return initCache;
-    const data = window.localStorageUtil?.getInitClientData?.();
+    const data = pageWindow.localStorageUtil?.getInitClientData?.();
     if (data?.itemDetailMap) { initCache = data; initCacheSource = raw; }
     return data;
   }
@@ -131,7 +157,8 @@
 
   function getCharacterKey() {
     try {
-      return new URL(location.href).searchParams.get("characterId") || "default";
+      return new URL(location.href).searchParams.get("characterId")
+        || String(findTradeCore()?.state?.character?.id || "default");
     } catch (_) {
       return "default";
     }
@@ -278,7 +305,7 @@
   }
 
   function getShoppingApi() {
-    return window.MWITools?.shopping || null;
+    return pageWindow.MWITools?.shopping || null;
   }
 
   function normalizeHrid(value) {
@@ -310,6 +337,7 @@
   }
 
   function findReactFiber(node) {
+    node = node?.wrappedJSObject || node;
     if (!node) return null;
     const key = Object.getOwnPropertyNames(node).find((name) =>
       name.startsWith("__reactFiber") ||
@@ -318,60 +346,7 @@
   }
 
   function liveItemSource() {
-    if (liveItemHost?.state?.characterItemMap) {
-      return liveItemHost.state.characterItemMap;
-    }
-    if (Date.now() - lastItemSourceSearch < 5000) return null;
-    lastItemSourceSearch = Date.now();
-    const targets = [
-      document.querySelector('[class*="Inventory_inventory"]'),
-      document.querySelector('[class*="MarketplacePanel_marketplacePanel"]'),
-      document.getElementById("root"),
-    ];
-    for (const target of targets) {
-      let fiber = findReactFiber(target);
-      let fallback = null;
-      for (let depth = 0; fiber && depth < 250; depth += 1, fiber = fiber.return) {
-        const host = fiber.stateNode;
-        if (host?.state?.characterItemMap) {
-          liveItemHost = host;
-          return host.state.characterItemMap;
-        }
-        const props = fiber.memoizedProps;
-        if (!fallback && props?.characterItemMap) {
-          fallback = props.characterItemMap;
-        }
-      }
-      if (fallback) return fallback;
-    }
-    // The inventory can be rendered through a portal; search the game root too.
-    const root = document.getElementById("root");
-    const fibers = [];
-    const push = (value) => {
-      const fiber = value?.current || value;
-      if (fiber && typeof fiber === "object") fibers.push(fiber);
-    };
-    push(root?._reactRootContainer?.current);
-    push(root?._reactRootContainer?._internalRoot?.current);
-    for (const node of [root, document.body]) {
-      for (const key of Object.getOwnPropertyNames(node || {})) {
-        if (/^__react(?:Container|Fiber|InternalInstance)/.test(key)) push(node[key]);
-      }
-    }
-    const seen = new Set();
-    while (fibers.length && seen.size < 50000) {
-      const fiber = fibers.pop();
-      if (!fiber || seen.has(fiber)) continue;
-      seen.add(fiber);
-      const host = fiber.stateNode;
-      if (host?.state?.characterItemMap) {
-        liveItemHost = host;
-        return host.state.characterItemMap;
-      }
-      push(fiber.child);
-      push(fiber.sibling);
-    }
-    return null;
+    return findTradeCore()?.state?.characterItemMap || null;
   }
 
   function inventoryCountsFromCards() {
@@ -485,21 +460,61 @@
   // durably marked as uncertain. There is deliberately no submission retry.
   function findTradeCore() {
     const usable = (host) => typeof host?.handlePostMarketOrder === "function"
-      && typeof host?.handleGetMarketItemOrderBooks === "function";
-    if (usable(liveItemHost)) return liveItemHost;
-    liveItemSource();
-    if (usable(liveItemHost)) return liveItemHost;
-    for (const node of [document.querySelector('[class*="GamePage_gamePage"]'),
-      document.querySelector('[class*="Inventory_inventory"]')]) {
-      for (let fiber = findReactFiber(node), depth = 0; fiber && depth < 250; fiber = fiber.return, depth += 1) {
-        if (usable(fiber.stateNode)) { liveItemHost = fiber.stateNode; return liveItemHost; }
+      && typeof host?.handleGetMarketItemOrderBooks === "function"
+      && host.state && Object.prototype.hasOwnProperty.call(host.state, "characterItemMap");
+    const node = document.getElementById("root");
+    const host = node?.wrappedJSObject || node;
+    const legacy = host?._reactRootContainer;
+    let root = legacy?._internalRoot || legacy;
+    if (!root?.current && host) {
+      const key = Object.getOwnPropertyNames(host).find((name) => name.startsWith("__reactContainer$"));
+      const container = key ? host[key] : null;
+      root = container?.stateNode?.current ? container.stateNode : container;
+    }
+    if (!root?.current) {
+      // Derive the current root from an attached node; never reuse its old props.
+      for (const target of [node, document.querySelector('[class*="GamePage_gamePage"]')]) {
+        let fiber = findReactFiber(target);
+        for (let depth = 0; fiber && depth < 250; depth += 1, fiber = fiber.return) {
+          if (fiber.stateNode?.current) { root = fiber.stateNode; break; }
+        }
+        if (root?.current) break;
       }
     }
+    if (root !== coreRoot) { coreRoot = root; corePath = null; lastItemSourceSearch = 0; }
+    if (!root?.current) { coreReadSource = "未读取到页面游戏状态"; return null; }
+    // Cache only a route. React swaps current trees and may replace GamePage.
+    if (corePath !== null) {
+      let fiber = root.current;
+      for (const index of corePath) {
+        fiber = fiber?.child;
+        for (let i = 0; fiber && i < index; i += 1) fiber = fiber.sibling;
+      }
+      if (usable(fiber?.stateNode)) { coreReadSource = "常驻游戏当前状态"; return fiber.stateNode; }
+      corePath = null;
+      lastItemSourceSearch = 0;
+    }
+    if (Date.now() - lastItemSourceSearch < 1000) return null;
+    lastItemSourceSearch = Date.now();
+    const queue = [{ fiber: root.current, path: [] }];
+    for (let i = 0; i < queue.length && i < 5000; i += 1) {
+      const { fiber, path } = queue[i];
+      if (usable(fiber.stateNode)) {
+        corePath = path;
+        coreReadSource = "常驻游戏当前状态";
+        return fiber.stateNode;
+      }
+      let index = 0;
+      for (let child = fiber.child; child && queue.length < 5000; child = child.sibling) {
+        queue.push({ fiber: child, path: [...path, index++] });
+      }
+    }
+    coreReadSource = "等待常驻游戏组件";
     return null;
   }
 
   function assertTradeSession(core = batch.core, connection = batch.connection) {
-    if (!core || !connection || connection.readyState !== 1
+    if (!core || core !== findTradeCore() || !connection || connection.readyState !== 1
       || core.state?.gameConn !== connection || core.state.isLoading
       || core.state.isConnecting || core.state.isFullDisconnected) {
       throw new Error("游戏连接未就绪或已变化，请刷新后重新预览。");
@@ -1390,6 +1405,9 @@
     for (const node of document.querySelectorAll(`#${ROOT_ID} [data-collection-status]`)) {
       if (node.textContent !== value) node.textContent = value;
     }
+    const runtime = document.querySelector(`#${ROOT_ID} [data-runtime-status]`);
+    const source = `${executionSource} · ${coreReadSource}`;
+    if (runtime && runtime.textContent !== source) runtime.textContent = source;
     syncBattleAddButton();
     syncListingAction();
   }
@@ -1414,7 +1432,7 @@
     let data;
     try { data = JSON.parse(event.data); } catch (_) { return; }
     if (data.type !== "loot_log_updated") return;
-    const core = liveItemHost;
+    const core = findTradeCore();
     if (event.currentTarget !== collectionConnection || core?.state?.gameConn !== collectionConnection
       || getCharacterKey() !== state.characterKey || String(core?.state?.character?.id) !== state.characterKey) return;
     const request = collection.pending;
@@ -1456,7 +1474,6 @@
     if (!core || core.state?.isLoading || core.state?.isConnecting || core.state?.isFullDisconnected
       || String(core.state?.character?.id) !== state.characterKey || !core.state.characterItemMap
       || !connection || connection.readyState !== 1) return null;
-    liveItemHost = core;
     if (connection !== collectionConnection) {
       disconnectCollection();
       collectionConnection = connection;
@@ -1653,6 +1670,7 @@
       #${ROOT_ID} .mwi-sale-badge{position:absolute;top:-6px;right:-7px;min-width:16px;padding:1px 4px;border-radius:10px;background:#d14f66;color:white;font-size:11px;line-height:16px;text-align:center}
       #${ROOT_ID} .mwi-sale-card{position:fixed;box-sizing:border-box;width:min(400px,calc(100vw - 16px));max-height:70vh;overflow:auto;background:rgba(22,29,55,.97);border:1px solid rgba(126,158,255,.65);border-radius:10px;box-shadow:0 8px 28px rgba(0,0,0,.4);padding:10px;pointer-events:auto;backdrop-filter:blur(5px)}
       #${ROOT_ID} .mwi-sale-title{display:flex;justify-content:space-between;align-items:center;font-weight:700;margin-bottom:6px}
+      #${ROOT_ID} .mwi-sale-close{border:0;border-radius:4px;background:#26385f;color:#fff;min-width:28px;min-height:28px;font-size:20px;line-height:1;cursor:pointer}
       #${ROOT_ID} .mwi-sale-card{width:min(530px,calc(100vw - 16px));max-height:82vh}
       #${ROOT_ID} .mwi-sale-policy{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px}
       #${ROOT_ID} .mwi-sale-policy label{display:flex;align-items:center;gap:4px}
@@ -1739,8 +1757,9 @@
       #${MARKET_NAV_ID} .mwi-sale-icon svg{width:27px;height:27px}
       #${MARKET_NAV_ID} .mwi-sale-market-remove,#${MARKET_NAV_ID} .mwi-sale-market-next{flex:none;min-height:28px;padding:3px 9px;border:0;border-radius:4px;background:var(--color-space-600,#52649a);color:#fff;cursor:pointer;white-space:nowrap}
       #${MARKET_NAV_ID} button:disabled{opacity:.5;cursor:not-allowed}
-      #${ROOT_ID} .mwi-sale-icon-grid{display:grid;grid-template-columns:repeat(auto-fill,40px);gap:5px;max-height:43vh;overflow:auto;margin:8px 0;padding:3px}
-      #${ROOT_ID} .mwi-sale-icon-tile{position:relative;box-sizing:border-box;min-width:0;aspect-ratio:1;border:1px solid #54678e;border-radius:6px;background:#202c4d}
+      #${ROOT_ID}{--mwi-sale-tile-size:40px}
+      #${ROOT_ID} .mwi-sale-icon-grid{display:grid;grid-template-columns:repeat(auto-fill,var(--mwi-sale-tile-size));gap:5px;max-height:43vh;overflow:auto;margin:8px 0;padding:3px;touch-action:pan-y;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
+      #${ROOT_ID} .mwi-sale-icon-tile{position:relative;box-sizing:border-box;min-width:0;width:var(--mwi-sale-tile-size);height:var(--mwi-sale-tile-size);border:1px solid #54678e;border-radius:6px;background:#202c4d}
       #${ROOT_ID} .mwi-sale-icon-tile[data-selected="true"]{border-color:#ffd98a;background:#35496d}
       #${ROOT_ID} .mwi-sale-icon-tile[data-status="success"]{border-color:#80bf91;background:#243d32}
       #${ROOT_ID} .mwi-sale-icon-tile[data-status="uncertain"]{border-color:#ff8e8e;background:#4d2935}
@@ -1755,25 +1774,66 @@
       #${ROOT_ID} .mwi-sale-corner-count{position:absolute;bottom:0;right:0;z-index:1;max-width:100%;box-sizing:border-box;padding:0 3px;border-radius:4px 0 5px 0;background:rgba(12,20,39,.94);color:#ffe7aa;font-size:10px;line-height:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none}
       #${ROOT_ID} .mwi-sale-tile-kept{position:absolute;left:2px;bottom:1px;color:#d8d4bd;font-size:11px;pointer-events:none}
       #${MARKET_NAV_ID} .mwi-sale-stock-badge{bottom:0;right:0;top:auto}
+      #${ROOT_ID} .mwi-sale-mobile-current{display:none}
+      #${ROOT_ID} .mwi-sale-msg:empty{display:none}
+      @media(max-width:580px){
+        #${ROOT_ID}{--mwi-sale-tile-size:36px}
+        #${ROOT_ID} .mwi-sale-card{padding:8px;padding-bottom:max(8px,env(safe-area-inset-bottom));font-size:12px}
+        #${ROOT_ID} .mwi-sale-title{margin-bottom:3px}
+        #${ROOT_ID} .mwi-sale-select-row{gap:4px;margin:4px 0}
+        #${ROOT_ID} .mwi-sale-select-row button{min-height:30px;padding:3px 6px;touch-action:manipulation}
+        #${ROOT_ID} .mwi-sale-icon-grid{gap:4px;margin:5px 0}
+        #${ROOT_ID} .mwi-sale-more{margin-top:4px}
+        #${BATCH_PANEL_ID}{padding:5px;margin:5px 0}
+        #${BATCH_PANEL_ID} h3{margin-bottom:3px;font-size:12px}
+        #${ROOT_ID} .mwi-sale-grid-help{display:none}
+        #${ROOT_ID} .mwi-sale-row,#${BATCH_PANEL_ID} .mwi-batch-actions{position:sticky;bottom:0;background:#17243f;padding:4px 0;z-index:2}
+      }
+      @media(max-width:580px),(pointer:coarse){
+        #${ROOT_ID} .mwi-sale-mobile-current{display:block;margin:4px 0;color:#bdcbea;font-size:11px;overflow-wrap:anywhere}
+        #${ROOT_ID} .mwi-sale-mobile-current strong{display:block;color:#ffe0a5;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+        #${ROOT_ID} .mwi-sale-mobile-current span{display:block}
+      }
       @media(max-width:580px){#${MARKET_NAV_ID} .mwi-sale-market-remove{display:none}#${MARKET_NAV_ID} .mwi-sale-market-progress{font-size:11px}}
     `;
     document.head.appendChild(style);
   }
 
   function placeWidget(root) {
-    state.position.x = Math.max(8, Math.min(window.innerWidth - 56, state.position.x));
-    state.position.y = Math.max(8, Math.min(window.innerHeight - 56, state.position.y));
+    if (!root) return;
+    const viewport = window.visualViewport;
+    const x = viewport?.offsetLeft || 0, y = viewport?.offsetTop || 0;
+    const viewWidth = viewport?.width || window.innerWidth;
+    const viewHeight = viewport?.height || window.innerHeight;
+    state.position.x = Math.max(x + 8, Math.min(x + viewWidth - 56, state.position.x));
+    state.position.y = Math.max(y + 8, Math.min(y + viewHeight - 56, state.position.y));
     root.style.left = `${state.position.x}px`;
     root.style.top = `${state.position.y}px`;
     const panel = root.querySelector(".mwi-sale-card");
     if (!panel) return;
+    const available = Math.max(48, viewHeight - 16);
+    const cardHeight = viewWidth <= 580 ? available : Math.min(available, viewHeight * .82);
+    panel.style.width = `${Math.max(48, Math.min(530, viewWidth - 16))}px`;
+    panel.style.maxHeight = `${cardHeight}px`;
+    const grid = panel.querySelector(".mwi-sale-icon-grid");
+    if (grid) {
+      // Allocate actual remaining height after controls/status, including when
+      // settings open or the on-screen keyboard changes the visual viewport.
+      const scrollTop = grid.scrollTop;
+      grid.style.maxHeight = "none";
+      const chromeHeight = panel.scrollHeight - grid.getBoundingClientRect().height;
+      const minimum = (viewWidth <= 580 ? 36 : 40) + 6;
+      const limit = viewWidth <= 580 ? cardHeight : Math.min(cardHeight, viewHeight * .43);
+      grid.style.maxHeight = `${Math.max(minimum, Math.min(limit, cardHeight - chromeHeight - 2))}px`;
+      grid.scrollTop = scrollTop;
+    }
     const { width, height } = panel.getBoundingClientRect();
-    const left = Math.max(8, Math.min(window.innerWidth - width - 8, state.position.x + 48 - width));
-    const top = state.position.y >= height + 16
+    const left = Math.max(x + 8, Math.min(x + viewWidth - width - 8, state.position.x + 48 - width));
+    const top = state.position.y >= y + height + 16
       ? state.position.y - height - 8
-      : Math.min(window.innerHeight - height - 8, state.position.y + 56);
-    panel.style.left = `${Math.max(8, left)}px`;
-    panel.style.top = `${Math.max(8, top)}px`;
+      : Math.min(y + viewHeight - height - 8, state.position.y + 56);
+    panel.style.left = `${left}px`;
+    panel.style.top = `${Math.max(y + 8, top)}px`;
   }
 
   function bindToggleDrag(root) {
@@ -1789,7 +1849,7 @@
         originY: state.position.y,
         moved: false,
       };
-      toggle.setPointerCapture(event.pointerId);
+      try { toggle.setPointerCapture?.(event.pointerId); } catch (_) { /* Older mobile WebViews. */ }
     });
     toggle.addEventListener("pointermove", (event) => {
       if (!drag || drag.id !== event.pointerId) return;
@@ -1909,12 +1969,28 @@
     }
     if (keepButton) {
       keepButton.disabled = !item || blocked;
-      keepButton.textContent = state.keepKeys.has(key) ? "取消保留" : "保留当前";
+      const label = state.keepKeys.has(key) ? "取消保留" : "保留";
+      if (keepButton.textContent !== label) keepButton.textContent = label;
       keepButton.title = item ? `${state.keepKeys.has(key) ? "取消保留" : "始终保留"} ${item.name}` : "请先选择物品";
     }
     for (const tile of root?.querySelectorAll(".mwi-sale-icon-tile") || []) {
       const current = String(tile.dataset.tileKey === key);
       if (tile.dataset.current !== current) tile.dataset.current = current;
+    }
+    const caption = root?.querySelector("[data-mobile-current]");
+    if (caption) {
+      const inventory = getInventoryCounts();
+      const amount = row?.quantity > 0 ? `本次 ${row.quantity.toLocaleString("zh-CN")}` : item ? `库存 ${inventoryText(item, inventory)}` : "";
+      const values = item ? [
+        `${item.name} · ${amount}`,
+        row?.price > 0 ? `单价 ${row.price.toLocaleString("zh-CN")} · 预计税后 ${row.estimatedNet?.toLocaleString("zh-CN") ?? "—"}` : "点击上架后查价，默认出售全部准确库存",
+        row?.reason || (state.keepKeys.has(key) ? "始终保留" : ""),
+      ] : ["请选择物品", "", ""];
+      let changed = false;
+      [...caption.children].forEach((node, index) => {
+        if (node.textContent !== values[index]) { node.textContent = values[index]; changed = true; }
+      });
+      if (changed) placeWidget(root);
     }
     syncListingAction();
   }
@@ -1966,7 +2042,7 @@
     const inventory = getInventoryCounts();
     panel.innerHTML = `<section aria-label="智能出售图标">
       <h3>${preview ? "核对后一次确认" : batch.phase === "preparing" ? "读取报价中" : batch.phase === "running" ? "正在处理" : "处理结果"}</h3>
-      <div class="mwi-batch-note">默认不勾选，点图标选择要出售的物品；左上角显示勾选，右下角为本次数量。数量默认全部准确库存，可用上方按钮修改。</div>
+      <div class="mwi-batch-note mwi-sale-grid-help">默认不勾选，点图标选择要出售的物品；左上角显示勾选，右下角为本次数量。数量默认全部准确库存，可用上方按钮修改。</div>
       <div class="mwi-batch-scroll mwi-sale-icon-grid">${batch.rows.map((row, index) => iconTileMarkup(row, index, inventory, row)).join("")}</div>
       ${preview ? '<div class="mwi-batch-note" data-batch-total></div>' : ""}
       <div class="mwi-batch-note mwi-batch-warn" role="status">${escapeHtml(batch.summary)}</div>
@@ -1993,6 +2069,7 @@
     if (!root) { root = document.createElement("div"); root.id = ROOT_ID; document.body.appendChild(root); }
     const oldScroll = root.querySelector(".mwi-sale-card")?.scrollTop || 0;
     const oldBatchScroll = root.querySelector(".mwi-batch-scroll")?.scrollTop || 0;
+    const moreOpen = !!root.querySelector(".mwi-sale-more")?.open;
     const current = getCurrent();
     const working = ["preparing", "running"].includes(batch.phase);
     const hasBatch = batch.phase !== "idle";
@@ -2006,22 +2083,26 @@
       ${visibleCount ? `<span class="mwi-sale-badge">${visibleCount}</span>` : ""}
       ${working || batch.phase === "preview" ? `<span class="mwi-sale-work-badge">${batch.phase === "preview" ? "待确认" : batch.phase === "running" ? "处理中" : "读报价"}</span>` : ""}
       </button>
-      ${state.expanded ? `<div class="mwi-sale-card"><div class="mwi-sale-title"><span>战后处理 · 智能出售</span><span>${visibleCount} 项</span></div>
+      ${state.expanded ? `<div class="mwi-sale-card"><div class="mwi-sale-title"><span>战后处理 · ${visibleCount} 项</span><button class="mwi-sale-close" type="button" data-action="collapse" aria-label="收起战后处理清单">×</button></div>
+      <div class="mwi-sale-batch-note" data-collection-status role="status">${escapeHtml(collectionStatusText())}</div>
+      <div class="mwi-sale-select-row"><button type="button" data-action="select-all" ${working ? "disabled" : ""}>全选</button><button type="button" data-action="select-invert" ${working ? "disabled" : ""}>反选</button><button type="button" data-action="select-none" aria-label="取消全选" ${working ? "disabled" : ""}>取消</button><button type="button" data-action="edit-quantity" aria-label="修改当前物品数量">数量</button><button type="button" data-action="keep-current">保留</button><button type="button" data-action="collect" aria-label="刷新累计战斗掉落" ${working || collection.pending ? "disabled" : ""}>刷新</button><button type="button" data-action="clear" aria-label="清空待售队列" ${batch.phase === "running" || (state.busy && !["preparing", "preview"].includes(batch.phase)) || (!state.queue.length && !state.deferredLoot.length) ? "disabled" : ""}>清空</button></div>
+      <div class="mwi-sale-mobile-current" data-mobile-current aria-live="polite"><strong></strong><span></span><span></span></div>
+      ${hasBatch ? `<div id="${BATCH_PANEL_ID}"></div>` : `${visibleCount ? idleIconGridMarkup(inventory) : '<div class="mwi-sale-batch-note">当前没有数量已确认且库存大于零的战利品。自动获取不会自动交易。</div>'}${visibleCount ? `<div class="mwi-sale-row"><button data-action="list" title="勾选物品后点击上架，才读取当前价格">上架</button></div>` : ""}`}
+      ${state.pendingTrade ? `<div class="mwi-sale-pending">${escapeHtml(state.pendingTrade.name)} 的上次操作待核对。请检查我的挂单和成交记录。<button type="button" data-action="acknowledge-trade" ${state.busy ? "disabled" : ""}>已核对：解除保护并移除该项</button></div>` : ""}
+      <details class="mwi-sale-more" ${moreOpen ? "open" : ""}><summary>设置与更多</summary>
       <div class="mwi-sale-policy"><label>排队比例 <input type="number" data-setting="ratioPercent" min="0" step="0.1" value="${state.settings.ratioPercent}" ${working ? "disabled" : ""}> %</label>
       <label>右一数量＜ <input type="number" data-setting="bidThreshold" min="0" step="1" value="${state.settings.bidThreshold}" ${working ? "disabled" : ""}></label>
       <label><input type="checkbox" data-setting="autoCollect" ${state.settings.autoCollect ? "checked" : ""} ${working ? "disabled" : ""}>自动收集</label></div>
-      <div class="mwi-sale-batch-note" data-collection-status role="status">${escapeHtml(collectionStatusText())}</div>
       <div class="mwi-sale-batch-note">最优价高于右一直接挂单；等于右一时，左一总量≥右一总量×${state.settings.ratioPercent}% 或右一总量＜${state.settings.bidThreshold}，挂右一；否则左一排队。</div>
-      <div class="mwi-sale-select-row"><button type="button" data-action="select-all" ${working ? "disabled" : ""}>全选</button><button type="button" data-action="select-invert" ${working ? "disabled" : ""}>反选</button><button type="button" data-action="select-none" ${working ? "disabled" : ""}>取消全选</button><button type="button" data-action="edit-quantity">修改数量</button><button type="button" data-action="keep-current">保留当前</button><button type="button" data-action="collect" ${working || collection.pending ? "disabled" : ""}>刷新掉落</button><button type="button" data-action="clear" ${batch.phase === "running" || (state.busy && !["preparing", "preview"].includes(batch.phase)) || (!state.queue.length && !state.deferredLoot.length) ? "disabled" : ""}>清空待售</button></div>
-      ${hasBatch ? `<div id="${BATCH_PANEL_ID}"></div>` : `${visibleCount ? idleIconGridMarkup(inventory) : '<div class="mwi-sale-batch-note">当前没有数量已确认且库存大于零的战利品。自动获取不会自动交易。</div>'}${visibleCount ? `<div class="mwi-sale-row"><button data-action="list" title="勾选物品后点击上架，才读取当前价格">上架</button></div>` : ""}`}
-      ${state.pendingTrade ? `<div class="mwi-sale-pending">${escapeHtml(state.pendingTrade.name)} 的上次操作待核对。请检查我的挂单和成交记录。<button type="button" data-action="acknowledge-trade" ${state.busy ? "disabled" : ""}>已核对：解除保护并移除该项</button></div>` : ""}
-      <details class="mwi-sale-more"><summary>更多操作与估值</summary><div class="mwi-sale-batch-note" data-current-name>${current ? `当前：${escapeHtml(current.name)}` : "队列为空"}</div>
+      <div class="mwi-sale-batch-note" data-runtime-status>${escapeHtml(`${executionSource} · ${coreReadSource}`)}</div>
+      <div class="mwi-sale-batch-note" data-current-name>${current ? `当前：${escapeHtml(current.name)}` : "队列为空"}</div>
       <div class="mwi-sale-row"><button data-action="open" ${!current || state.busy ? "disabled" : ""}>查看市场</button><button data-action="prev" ${!current || state.busy ? "disabled" : ""}>上一项</button><button data-action="next" ${!current || state.busy ? "disabled" : ""}>下一项</button><button data-action="remove" ${!current || state.busy ? "disabled" : ""}>删除当前</button></div>
       <div class="mwi-sale-row"><button data-action="sort-stock" ${state.busy ? "disabled" : ""}>库存估值排序</button></div>
       <div class="mwi-sale-batch-note">${valuation ? `按已查价物品的买一估算库存税后 ${formatCoins(valuation.stockTotal)}；${valuation.unpriced} 项未计价，${valuation.unknownStock} 项库存未读。` : "点击上架查价后显示参考估值。"} 估值只包含已查价物品，提交前会重新核对订单簿。</div></details>
       <div class="mwi-sale-msg" role="status">${escapeHtml(state.message || state.collectionError)}</div></div>` : ""}`;
     root.querySelectorAll("[data-action]").forEach((button) => button.addEventListener("click", () => {
       const action = button.dataset.action;
+      if (action === "collapse") { state.expanded = false; render(); }
       if (action === "edit-quantity") editCurrentQuantity();
       if (action === "keep-current") toggleKeepCurrent();
       if (action === "collect") addLootToQueue();
@@ -2037,6 +2118,7 @@
       if (action === "sort-stock") sortQueueBy("stock");
       if (action === "acknowledge-trade") acknowledgePendingTrade();
     }));
+    root.querySelector(".mwi-sale-more")?.addEventListener("toggle", () => placeWidget(root));
     if (!hasBatch) bindIconInputs(root);
     root.querySelectorAll("[data-setting]").forEach((input) => input.addEventListener("change", () => {
       if (working) return;
@@ -2223,6 +2305,7 @@
       if (tile.title !== title) tile.title = title;
     }
     syncMarketSaleNav(inventory);
+    syncCurrentItemActions();
   }
 
   function serviceQueue() {
@@ -2232,7 +2315,7 @@
         clearTimeout(queueRenderTimer);
         clearTimeout(state.messageTimer);
         disconnectCollection();
-        liveItemHost = null;
+        corePath = null;
         lastItemSourceSearch = 0;
         cachedInventorySource = null;
         cachedInventoryCounts = null;
@@ -2293,11 +2376,15 @@
     collection.nextReadAt = 0;
     serviceQueue();
   });
-  window.addEventListener("resize", () => {
+  const reposition = () => {
     const root = document.getElementById(ROOT_ID);
     if (root) placeWidget(root);
     syncMarketSaleNav();
-  });
+  };
+  window.addEventListener("resize", reposition);
+  window.visualViewport?.addEventListener("resize", reposition);
+  window.visualViewport?.addEventListener("scroll", reposition);
+  window.addEventListener("pageshow", () => { collection.nextReadAt = 0; serviceQueue(); });
   window.addEventListener("keydown", (event) => {
     if (event.key !== "Escape" || batch.phase === "idle" || !state.expanded) return;
     const root = document.getElementById(ROOT_ID);
@@ -2308,4 +2395,4 @@
     event.stopImmediatePropagation();
     if (["preparing", "running"].includes(batch.phase)) stopBatch(); else closeBatch();
   }, true);
-})();
+});
