@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MWI 战利品待售队列 - 智能出售
 // @namespace    https://github.com/yangjd0607/milkywayidle_plugins/battle-loot-sale
-// @version      20261221.0.10.14
+// @version      20261221.0.10.15
 // @author       NoTimeee
 // @description  自动获取战斗战利品，按排队比例智能出售；战利品默认全选，库存手动或按分类选择；开箱结果消息提醒。
 // @license      MIT
@@ -63,7 +63,7 @@
   "use strict";
 
   if (launcherId) document.getElementById(launcherId)?.setAttribute("data-started", "true");
-  const VERSION = "20261221.0.10.14";
+  const VERSION = "20261221.0.10.15";
   const INSTANCE_ATTRIBUTE = "data-mwi-battle-loot-smart-sale";
   if (document.documentElement.hasAttribute(INSTANCE_ATTRIBUTE)) return;
   document.documentElement.setAttribute(INSTANCE_ATTRIBUTE, VERSION);
@@ -689,10 +689,15 @@
     let price = optimalPrice;
     let decision = "optimal";
     let decisionReason = price === ask.price ? "已达成交下限，左一同价排队" : "最优价挂单，优于卖一";
-    if (bid.price != null && price < bid.price) throw new Error("最优价低于右一，暂不自动处理交叉盘口");
-    if (bid.price != null && price === bid.price) {
+    if (item.manualAskQueue) {
+      price = ask.price;
+      decision = "manual-queue";
+      decisionReason = "手动选择按左一同价排队";
+      if (bid.price != null && price <= bid.price) throw new Error("左一无法避开直接成交，不能按排队方式提交");
+    } else if (bid.price != null && price < bid.price) throw new Error("最优价低于右一，暂不自动处理交叉盘口");
+    else if (bid.price != null && price === bid.price) {
       if (bid.price < min || bid.price > max) throw new Error("右一在成交区间外，不能确认成交方式");
-      if (!bid.complete) throw new Error("右一同价订单可能超出盘口深度，总数量未确认");
+      if (!bid.complete) throw Object.assign(new Error(`右一 ${bid.price.toLocaleString("zh-CN")} 档已读 ${bid.rows.length} 笔、合计至少 ${bid.quantity.toLocaleString("zh-CN")} 个，总量可能超出盘口深度，无法自动判断比例`), { code: "BOOK_DEPTH_UNCONFIRMED" });
       const ratioHit = ask.quantity / bid.quantity >= state.settings.ratioPercent / 100;
       if (ratioHit) {
         decision = "bid";
@@ -700,7 +705,7 @@
       } else {
         // An incomplete ask group might make the ratio true. Do not silently
         // choose the opposite branch based on a truncated quantity.
-        if (!ask.complete) throw new Error("左一同价订单可能超出盘口深度，不能确认排队比例");
+        if (!ask.complete) throw Object.assign(new Error(`左一 ${ask.price.toLocaleString("zh-CN")} 档已读 ${ask.rows.length} 笔、合计至少 ${ask.quantity.toLocaleString("zh-CN")} 个，右一 ${bid.quantity.toLocaleString("zh-CN")} 个；左一整档总量未确认，无法自动判断 ${state.settings.ratioPercent}% 比例`), { code: "BOOK_DEPTH_UNCONFIRMED" });
         price = ask.price;
         decision = "queue";
         decisionReason = "排队比例未达到，原左一同价排队";
@@ -884,11 +889,14 @@
     if (!items.length) { setMessage("请先勾选要上架的物品。", 3000); return; }
     const core = findTradeCore();
     Object.assign(batch, { phase: "preparing", mode, source: inventoryItems ? "inventory" : "queue", rows: items.map((item) => ({
-      ...item, quantity: 0, selected: true, status: "waiting", reason: "等待读取",
+      ...item, quantity: 0, selected: true, status: "waiting", reason: "等待读取", manualAskQueue: false, manualQueueQuote: null,
     })), stopped: false, core, connection: core?.state?.gameConn,
     characterKey: state.characterKey, summary: "正在逐项读取真实库存与市场订单簿，不会提交交易。", createdAt: Date.now() });
     state.busy = true;
-    if (batch.source === "queue") state.expanded = true;
+    if (batch.source === "queue") {
+      state.expanded = true;
+      state.current = Math.max(0, state.queue.findIndex((item) => itemKey(item) === itemKey(items[0])));
+    }
     render();
     try {
       assertTradeSession();
@@ -909,6 +917,7 @@
           const books = await requestTradeBook(core, batch.connection, row);
           assertTradeSession();
           if (batch.stopped) break;
+          row.books = books;
           Object.assign(row, quoteTrade(row, books, row.quantity, mode));
           rememberMarketQuote(row, row);
           row.books = books;
@@ -921,6 +930,9 @@
           row.status = "skipped";
           row.selected = false;
           row.reason = error.message;
+          if (error.code === "BOOK_DEPTH_UNCONFIRMED" && row.books) {
+            try { row.manualQueueQuote = quoteManualQueue(core, row); } catch (_) { /* Only offer a valid queue price. */ }
+          }
           if (batch.source === "queue") state.selectedKeys.delete(itemKey(row));
         }
         renderBatchPanel();
@@ -929,6 +941,10 @@
       batch.phase = batch.stopped ? "done" : "preview";
       batch.summary = batch.stopped ? "读取已停止，未提交任何交易。"
         : `核对物品、本次数量和单价；默认全部准确库存，确认前不会提交。${batch.source === "inventory" ? "仓库物品不加入战利品队列。" : "成功的项目将从待售队列移除。"}`;
+      const unavailable = batch.rows.filter((row) => row.status === "skipped");
+      if (!batch.stopped && unavailable.length) {
+        batch.summary = `${batch.rows.filter((row) => row.status === "ready").length} 项可上架，${unavailable.length} 项已跳过。${batch.rows.length === 1 ? `${unavailable[0].name}：${unavailable[0].reason}。` : "点击图标查看具体原因。"}${unavailable.some((row) => row.manualQueueQuote) ? "盘口总量未确认的物品，可手动选择按左一排队后再确认上架。" : ""}`;
+      }
     } catch (error) {
       batch.phase = "done";
       batch.summary = error.message;
@@ -1012,6 +1028,41 @@
       batch.summary = `${batch.mode === "listing" ? "批量挂单" : "批量出售"}${batch.stopped ? "已停止" : "结束"}：成功 ${successes} 项，跳过 ${skipped} 项。${state.pendingTrade ? "有一项结果待核对，已禁止继续提交；请检查我的挂单/成交记录。" : "未处理的项目仍保留在待售队列。"}`;
       try { flushDeferredLoot(); } catch (error) { state.collectionError = `新掉落保存失败：${error.message}`; }
       render();
+    }
+  }
+
+  function quoteManualQueue(core, row) {
+    const quote = quoteTrade({ ...row, manualAskQueue: true }, row.books, row.quantity);
+    const vendor = Number((core.state.itemDetailDict || getItemDetailMap())?.[row.itemHrid]?.sellPrice) || 0;
+    if (quote.price < vendor) throw new Error("左一价格低于商店最低售价");
+    return quote;
+  }
+
+  function currentSaleRow() {
+    const key = batch.source === "inventory" ? inventoryTools.currentKey : getCurrent() && itemKey(getCurrent());
+    return batch.rows.find((row) => itemKey(row) === key) || null;
+  }
+
+  function chooseManualQueue() {
+    const row = currentSaleRow();
+    if (batch.phase !== "preview" || state.pendingTrade || row?.status !== "skipped" || !row.manualQueueQuote) return;
+    try {
+      assertTradeSession();
+      const problem = tradeItemProblem(batch.core, row);
+      if (problem) throw new Error(problem);
+      if (exactTradeStock(batch.core, row) < row.quantity) throw new Error("库存已减少，请返回后重新查价");
+      Object.assign(row, quoteManualQueue(batch.core, row), { manualAskQueue: true, status: "ready", selected: true });
+      row.reason = row.decisionReason;
+      row.manualQueueQuote = null;
+      if (batch.source === "queue") {
+        state.selectedKeys.add(itemKey(row));
+        state.selectionSeen.add(itemKey(row));
+      } else inventoryTools.selected.set(itemKey(row), { itemHrid: row.itemHrid, enhancementLevel: 0, name: row.name, iconHref: row.iconHref, count: 0 });
+      batch.summary = "已手动选择按左一同价排队。核对单价和数量后确认上架；提交前仍重新核对价格、库存和锁定。";
+      renderBatchPanel();
+    } catch (error) {
+      batch.summary = error.message;
+      renderBatchPanel();
     }
   }
 
@@ -2148,7 +2199,7 @@
       const slots = opening ? null : freeListingSlots(batch.core);
       const capacityProblem = !opening && (slots == null || selected.length > slots);
       const signature = JSON.stringify([batch.phase, batch.mode, batch.stopped, batch.summary, inventoryTools.currentKey,
-        slots, !!state.pendingTrade, rows.map((row) => [itemKey(row), row.selected, row.quantity, row.price, row.estimatedNet, row.status, row.reason, row.quantityError])]);
+        slots, !!state.pendingTrade, rows.map((row) => [itemKey(row), row.selected, row.quantity, row.price, row.estimatedNet, row.status, row.reason, row.quantityError, row.manualQueueQuote?.price])]);
       if (panel.dataset.signature === signature) continue;
       const scroll = panel.querySelector(".mwi-inventory-grid")?.scrollTop || 0;
       panel.dataset.signature = signature;
@@ -2161,6 +2212,7 @@
         ${preview ? `<div>已选 ${selected.length} 项 · ${opening ? "本次开启" : "全部成交后预计税后"} ${total.toLocaleString("zh-CN")}${opening ? " 个" : ` · 剩余槽位 ${slots ?? "未知"}`}${capacityProblem ? "；槽位不足，请减少勾选" : ""}</div>` : ""}
         <div role="status">${escapeHtml(batch.summary)}</div>
         <div class="mwi-inventory-actions">${working ? `<button type="button" data-inventory-batch="stop" ${batch.stopped ? "disabled" : ""}>${batch.stopped ? "正在停止…" : "停止后续操作"}</button>` : '<button type="button" data-inventory-batch="back">返回选择</button>'}
+        ${preview && current?.status === "skipped" && current.manualQueueQuote ? `<button type="button" data-inventory-batch="queue" title="按左一 ${current.manualQueueQuote.price.toLocaleString("zh-CN")} 排队，选定后仍需确认上架">按左一排队</button>` : ""}
         ${preview ? `<button type="button" data-inventory-batch="quantity" ${current?.status === "ready" ? "" : "disabled"}>修改数量</button><button type="button" class="mwi-inventory-confirm" data-inventory-batch="confirm" ${!selected.length || capacityProblem || state.pendingTrade || selected.some((row) => row.quantityError) ? "disabled" : ""}>确认${opening ? "开箱" : "上架"} ${selected.length} 项</button>` : ""}</div>
       </section>`;
       panel.querySelector(".mwi-inventory-grid").scrollTop = scroll;
@@ -2179,6 +2231,7 @@
         const action = button.dataset.inventoryBatch;
         if (action === "confirm") executeBatch();
         if (action === "quantity") editInventoryQuantity();
+        if (action === "queue") chooseManualQueue();
         if (action === "stop") stopBatch();
         if (action === "back") closeBatch();
       }));
@@ -2324,11 +2377,10 @@
       #${ROOT_ID} .mwi-sale-current-detail{min-width:0;display:flex;flex-direction:column}
       #${ROOT_ID} .mwi-sale-current-name{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
       #${ROOT_ID} .mwi-sale-current-detail small{color:#d8e1f8;font-size:11px;white-space:nowrap}
-      #${ROOT_ID} .mwi-sale-icon,#${ROOT_ID} .mwi-sale-bubble-icon{display:grid;place-items:center;width:28px;height:28px;flex:none}
+      #${ROOT_ID} .mwi-sale-icon,#${ROOT_ID} .mwi-sale-bubble-icon{display:grid;place-items:center;width:24px;height:24px;flex:none}
       #${ROOT_ID} .mwi-sale-bubble-icon{width:24px;height:24px;font-size:18px}
-      #${ROOT_ID} .mwi-sale-toggle[data-open="true"] .mwi-sale-bubble-icon{width:34px;height:34px;font-size:22px}
       #${ROOT_ID} .mwi-sale-icon svg,#${ROOT_ID} .mwi-sale-bubble-icon svg{width:100%;height:100%}
-      #${ROOT_ID} .mwi-sale-icon-fallback{color:#e5d5a4;font-size:22px}
+      #${ROOT_ID} .mwi-sale-icon-fallback{color:#e5d5a4;font-size:24px}
       #${ROOT_ID} .mwi-sale-items{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:5px;max-height:154px;overflow-y:auto;margin:6px 0 10px;padding:2px}
       #${ROOT_ID} .mwi-sale-items .mwi-sale-tile{position:relative;display:grid;place-items:center;box-sizing:border-box;min-width:0;min-height:0;width:100%;height:auto;aspect-ratio:1/1;padding:2px;border:1px solid #54678e;border-radius:5px;background:#202c4d}
       #${ROOT_ID} .mwi-sale-items .mwi-sale-tile[data-selected="true"]{border-color:#ffd98a;background:#4b5c80}
@@ -2386,8 +2438,8 @@
       #${MARKET_NAV_ID} .mwi-sale-market-item{position:relative;display:grid;flex:0 0 34px;place-items:center;width:34px;height:32px;padding:2px;border:1px solid var(--color-midnight-400,#505776);border-radius:4px;background:var(--color-midnight-700,#272d43);color:inherit;cursor:pointer}
       #${MARKET_NAV_ID} .mwi-sale-market-item[data-current="true"]{border-color:#e0bd70;background:#574b3a}
       #${MARKET_NAV_ID} .mwi-sale-market-item:hover{background:#495675}
-      #${MARKET_NAV_ID} .mwi-sale-icon{display:grid;place-items:center;width:27px;height:27px;color:#e5d5a4;font-size:20px}
-      #${MARKET_NAV_ID} .mwi-sale-icon svg{width:27px;height:27px}
+      #${MARKET_NAV_ID} .mwi-sale-icon{display:grid;place-items:center;width:24px;height:24px;color:#e5d5a4;font-size:24px}
+      #${MARKET_NAV_ID} .mwi-sale-icon svg{width:24px;height:24px}
       #${MARKET_NAV_ID} .mwi-sale-market-remove,#${MARKET_NAV_ID} .mwi-sale-market-next{flex:none;min-height:28px;padding:3px 9px;border:0;border-radius:4px;background:var(--color-space-600,#52649a);color:#fff;cursor:pointer;white-space:nowrap}
       #${MARKET_NAV_ID} button:disabled{opacity:.5;cursor:not-allowed}
       #${ROOT_ID}{--mwi-sale-tile-size:40px}
@@ -2400,14 +2452,17 @@
       #${ROOT_ID} .mwi-sale-icon-tile[data-current="true"]{box-shadow:inset 0 0 0 1px #c1d6ff}
       #${ROOT_ID} .mwi-sale-icon-tile:focus-within{outline:2px solid #b3ceff;outline-offset:1px}
       #${ROOT_ID} .mwi-sale-tile-hit{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;margin:0}
-      #${ROOT_ID} .mwi-sale-tile-hit .mwi-sale-icon{width:70%;height:70%;pointer-events:none}
+      #${ROOT_ID} .mwi-sale-tile-hit .mwi-sale-icon{width:24px;height:24px;pointer-events:none}
       #${ROOT_ID} .mwi-sale-tile-hit input[type="checkbox"]{position:absolute;inset:0;box-sizing:border-box;width:100%;height:100%;margin:0;opacity:0;cursor:pointer}
       #${ROOT_ID} .mwi-sale-tile-hit input:disabled{cursor:default;pointer-events:none}
       #${ROOT_ID} .mwi-sale-tile-check{position:absolute;left:2px;top:2px;display:grid;place-items:center;width:12px;height:12px;border:1px solid #a7b8de;border-radius:3px;background:#18233d;color:white;font-size:11px;line-height:1;pointer-events:none}
       #${ROOT_ID} .mwi-sale-corner-count{position:absolute;bottom:0;right:0;z-index:1;max-width:100%;box-sizing:border-box;padding:0 3px;border-radius:4px 0 5px 0;background:rgba(12,20,39,.94);color:#ffe7aa;font-size:10px;line-height:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none}
       #${ROOT_ID} .mwi-sale-tile-kept{position:absolute;left:2px;bottom:1px;color:#d8d4bd;font-size:11px;pointer-events:none}
       #${MARKET_NAV_ID} .mwi-sale-stock-badge{bottom:0;right:0;top:auto}
-      #${ROOT_ID} .mwi-sale-mobile-current{display:none}
+      #${ROOT_ID} .mwi-sale-mobile-current{display:none;margin:4px 0;color:#bdcbea;font-size:11px;overflow-wrap:anywhere}
+      #${ROOT_ID} .mwi-sale-mobile-current.mwi-sale-quote-current{display:block}
+      #${ROOT_ID} .mwi-sale-mobile-current strong{display:block;color:#ffe0a5;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+      #${ROOT_ID} .mwi-sale-mobile-current span{display:block}
       #${ROOT_ID} .mwi-sale-msg:empty{display:none}
       @media(max-width:580px){
         #${ROOT_ID}{--mwi-sale-tile-size:36px}
@@ -2442,7 +2497,7 @@
       .${INVENTORY_TOOLS_CLASS} .mwi-inventory-tile{position:relative;display:grid;place-items:center;width:var(--mwi-inventory-size);height:var(--mwi-inventory-size);padding:0;background:#202c4d}
       .mwi-inventory-tile[aria-pressed="true"]{border-color:#ffd98a;background:#35496d}
       .mwi-inventory-tile[data-current="true"]{box-shadow:inset 0 0 0 1px #c1d6ff}
-      .${INVENTORY_TOOLS_CLASS} .mwi-sale-icon{display:grid;place-items:center;width:70%;height:70%}
+      .${INVENTORY_TOOLS_CLASS} .mwi-sale-icon{display:grid;place-items:center;width:24px;height:24px;flex:none}
       .${INVENTORY_TOOLS_CLASS} .mwi-sale-icon svg{width:100%;height:100%}
       .mwi-inventory-check{position:absolute;top:1px;left:1px;display:grid;place-items:center;width:12px;height:12px;border:1px solid #a7b8de;border-radius:3px;background:#18233d;font-size:10px;line-height:1}
       .mwi-inventory-count{position:absolute;bottom:0;right:0;max-width:100%;padding:0 2px;border-radius:4px;background:#10182c;color:#ffe7aa;font-size:10px;line-height:14px;white-space:nowrap;overflow:hidden}
@@ -2621,6 +2676,7 @@
     const row = batch.source === "queue" ? batch.rows.find((candidate) => itemKey(candidate) === key) : null;
     const quantityButton = root?.querySelector('[data-action="edit-quantity"]');
     const keepButton = root?.querySelector('[data-action="keep-current"]');
+    const queueButton = root?.querySelector('[data-batch="queue-current"]');
     const currentName = root?.querySelector("[data-current-name]");
     const name = item ? `当前：${item.name}` : "队列为空";
     if (currentName && currentName.textContent !== name) currentName.textContent = name;
@@ -2635,6 +2691,12 @@
       if (keepButton.textContent !== label) keepButton.textContent = label;
       keepButton.title = item ? `${state.keepKeys.has(key) ? "取消保留" : "始终保留"} ${item.name}` : "请先选择物品";
     }
+    if (queueButton) {
+      const available = batch.phase === "preview" && row?.status === "skipped" && row.manualQueueQuote;
+      queueButton.hidden = !available;
+      queueButton.disabled = !available || !!state.pendingTrade;
+      queueButton.title = available ? `按左一 ${row.manualQueueQuote.price.toLocaleString("zh-CN")} 排队，选定后仍需确认上架` : "";
+    }
     for (const tile of root?.querySelectorAll(".mwi-sale-icon-tile") || []) {
       const current = String(tile.dataset.tileKey === key);
       if (tile.dataset.current !== current) tile.dataset.current = current;
@@ -2645,8 +2707,10 @@
       const amount = row?.quantity > 0 ? `本次 ${row.quantity.toLocaleString("zh-CN")}` : item ? `库存 ${inventoryText(item, inventory)}` : "";
       const values = item ? [
         `${item.name} · ${amount}`,
-        row?.price > 0 ? `单价 ${row.price.toLocaleString("zh-CN")} · 预计税后 ${row.estimatedNet?.toLocaleString("zh-CN") ?? "—"}` : "点击上架后查价，默认出售全部准确库存",
-        row?.reason || (state.keepKeys.has(key) ? "始终保留" : ""),
+        row?.price > 0 ? `单价 ${row.price.toLocaleString("zh-CN")} · 预计税后 ${row.estimatedNet?.toLocaleString("zh-CN") ?? "—"}`
+          : row?.manualQueueQuote ? `左一 ${row.manualQueueQuote.price.toLocaleString("zh-CN")} · 可手动选择同价排队，尚未提交`
+            : row ? "暂未生成可提交报价，原因见下方" : "点击上架后查价，默认出售全部准确库存",
+        row?.status === "skipped" ? `无法自动上架：${row.reason}` : row?.reason || (state.keepKeys.has(key) ? "始终保留" : ""),
       ] : ["请选择物品", "", ""];
       let changed = false;
       [...caption.children].forEach((node, index) => {
@@ -2713,6 +2777,7 @@
       <div class="mwi-batch-note mwi-batch-warn" role="status">${escapeHtml(batch.summary)}</div>
       <div class="mwi-batch-actions">
         ${working ? `<button type="button" data-batch="stop" ${batch.stopped ? "disabled" : ""}>${batch.stopped ? "正在停止…" : "停止后续操作"}</button>` : '<button type="button" data-batch="back">返回选择</button><button type="button" data-batch="list" title="点击后读取所选物品的当前价格">上架</button>'}
+        ${preview ? '<button type="button" data-batch="queue-current" hidden>按左一排队</button>' : ""}
         ${preview ? '<button type="button" class="mwi-batch-execute" data-batch="confirm">确认上架</button>' : ""}
       </div></section>`;
     bindIconInputs(panel, true);
@@ -2721,6 +2786,7 @@
       if (button.dataset.batch === "stop") stopBatch();
       if (button.dataset.batch === "back") closeBatch();
       if (button.dataset.batch === "list") startListing();
+      if (button.dataset.batch === "queue-current") chooseManualQueue();
     }));
     panel.querySelector(".mwi-batch-scroll").scrollTop = oldScrollTop;
     updateBatchTotals();
@@ -2752,7 +2818,7 @@
       ${state.expanded ? `<div class="mwi-sale-card"><div class="mwi-sale-title"><span>战后处理 · ${visibleCount} 项</span><button class="mwi-sale-close" type="button" data-action="collapse" aria-label="收起战后处理清单">×</button></div>
       <div class="mwi-sale-batch-note" data-collection-status role="status">${escapeHtml(collectionStatusText())}</div>
       <div class="mwi-sale-select-row"><button type="button" data-action="select-all" ${working ? "disabled" : ""}>全选</button><button type="button" data-action="select-invert" ${working ? "disabled" : ""}>反选</button><button type="button" data-action="select-none" aria-label="取消全选" ${working ? "disabled" : ""}>取消</button><button type="button" data-action="edit-quantity" aria-label="修改当前物品数量">数量</button><button type="button" data-action="keep-current">保留</button><button type="button" data-action="collect" aria-label="刷新累计战斗掉落" ${working || collection.pending ? "disabled" : ""}>刷新</button><button type="button" data-action="clear" aria-label="清空待售队列" ${batch.phase === "running" || (state.busy && batch.source !== "queue") || (state.busy && !["preparing", "preview"].includes(batch.phase)) || (!state.queue.length && !state.deferredLoot.length) ? "disabled" : ""}>清空</button></div>
-      <div class="mwi-sale-mobile-current" data-mobile-current aria-live="polite"><strong></strong><span></span><span></span></div>
+      <div class="mwi-sale-mobile-current${hasBatch ? " mwi-sale-quote-current" : ""}" data-mobile-current aria-live="polite"><strong></strong><span></span><span></span></div>
       ${hasBatch ? `<div id="${BATCH_PANEL_ID}"></div>` : `${visibleCount ? idleIconGridMarkup(inventory) : '<div class="mwi-sale-batch-note">当前没有数量已确认且库存大于零的战利品。自动获取不会自动交易。</div>'}${visibleCount ? `<div class="mwi-sale-row"><button data-action="list" title="勾选物品后点击上架，才读取当前价格">上架</button></div>` : ""}`}
       ${state.pendingTrade ? `<div class="mwi-sale-pending">${escapeHtml(state.pendingTrade.name)} 的上次操作待核对。${state.pendingTrade.mode === "open" ? "请检查箱子、钥匙库存和原生开箱结果。" : "请检查我的挂单和成交记录。"}<button type="button" data-action="acknowledge-trade" ${state.busy ? "disabled" : ""}>已核对：解除保护并移除该项</button></div>` : ""}
       <details class="mwi-sale-more" ${moreOpen ? "open" : ""}><summary>设置与更多</summary>
