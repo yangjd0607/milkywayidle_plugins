@@ -1,9 +1,9 @@
 // ==UserScript==
 // @name         MWI 战利品待售队列 - 智能出售
 // @namespace    https://github.com/yangjd0607/milkywayidle_plugins/battle-loot-sale
-// @version      20261221.0.10.13
+// @version      20261221.0.10.14
 // @author       NoTimeee
-// @description  自动获取战斗战利品，按排队比例智能出售；合格物品默认全选，统一预览确认；一键开箱结果消息提醒。
+// @description  自动获取战斗战利品，按排队比例智能出售；战利品默认全选，库存手动或按分类选择；开箱结果消息提醒。
 // @license      MIT
 // @match        https://www.milkywayidlecn.com/game*
 // @match        https://www.milkywayidle.com/game*
@@ -63,7 +63,7 @@
   "use strict";
 
   if (launcherId) document.getElementById(launcherId)?.setAttribute("data-started", "true");
-  const VERSION = "20261221.0.10.13";
+  const VERSION = "20261221.0.10.14";
   const INSTANCE_ATTRIBUTE = "data-mwi-battle-loot-smart-sale";
   if (document.documentElement.hasAttribute(INSTANCE_ATTRIBUTE)) return;
   document.documentElement.setAttribute(INSTANCE_ATTRIBUTE, VERSION);
@@ -115,7 +115,7 @@
     core: null, connection: null, characterKey: "", cancelRead: null,
     summary: "", createdAt: 0, clearRequested: false,
   };
-  const inventoryTools = { selecting: false, selected: new Map(), seenKeys: new Set(), host: null, currentKey: "", message: "" };
+  const inventoryTools = { selecting: false, selected: new Map(), host: null, currentKey: "", message: "" };
   const inventorySelectionPanels = new WeakSet();
   const inventoryTilePositions = new WeakMap();
   const openResultReceipts = [];
@@ -2033,7 +2033,6 @@
       const item = inventoryItemFromTile(tile, findTradeCore());
       if (!item) { setInventoryMessage("该物品暂不可选：仅支持库存已读取、未锁定且未保留的普通物品。"); return; }
       const key = itemKey(item);
-      inventoryTools.seenKeys.add(key);
       if (inventoryTools.selected.has(key)) inventoryTools.selected.delete(key);
       else inventoryTools.selected.set(key, item);
       inventoryTools.message = "";
@@ -2057,19 +2056,19 @@
       if (!label) continue;
       const members = new Map(candidates.filter(({ tile }) => tile.closest(gridSelector) === grid)
         .map(({ item }) => [itemKey(item), item]));
-      let wrapper = label.querySelector(".mwi-inventory-category-select");
-      if (!members.size) { wrapper?.remove(); continue; }
-      const category = text(label.querySelector('[class*="Inventory_categoryButton"]'))
-        || [...label.childNodes].find((node) => node.nodeType === Node.TEXT_NODE && node.textContent.trim())?.textContent.trim() || "当前分类";
-      if (!wrapper) {
-        wrapper = document.createElement("label");
-        wrapper.className = "mwi-inventory-category-select";
-        wrapper.style.cssText = "display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;margin:0 4px 0 0;vertical-align:middle;cursor:pointer;user-select:none";
-        const checkbox = document.createElement("input");
+      let checkbox = label.querySelector(".mwi-inventory-category-select");
+      if (!members.size) { checkbox?.remove(); continue; }
+      const title = label.querySelector('[class*="Inventory_categoryButton"]')
+        || [...label.childNodes].find((node) => node.nodeType === Node.TEXT_NODE && node.textContent.trim());
+      const category = title ? text(title) : "当前分类";
+      if (!checkbox) {
+        checkbox = document.createElement("input");
         checkbox.type = "checkbox";
-        checkbox.style.cssText = "appearance:auto;-webkit-appearance:checkbox;display:block;box-sizing:border-box;flex:none;width:16px;height:16px;min-width:16px;min-height:16px;margin:0;padding:0;accent-color:#5e8bd9;cursor:pointer";
-        wrapper.appendChild(checkbox);
-        wrapper.addEventListener("click", (event) => event.stopPropagation());
+        checkbox.className = "mwi-inventory-category-select";
+        // Insert a single inline control after the native title. No wrapper,
+        // title replacement, row sizing or category/icon style changes.
+        checkbox.style.cssText = "all:initial;appearance:auto;-webkit-appearance:checkbox;display:inline-block;vertical-align:-1px;box-sizing:border-box;width:12px;height:12px;min-width:0;min-height:0;max-width:12px;max-height:12px;margin:0 0 0 4px;padding:0;accent-color:#5e8bd9;cursor:pointer";
+        checkbox.addEventListener("click", (event) => event.stopPropagation());
         checkbox.addEventListener("change", (event) => {
           event.stopPropagation();
           if (!inventoryTools.selecting || state.busy) return;
@@ -2077,23 +2076,21 @@
           for (const { tile, item } of current) {
             if (tile.closest(gridSelector) !== grid) continue;
             const key = itemKey(item);
-            inventoryTools.seenKeys.add(key);
             if (checkbox.checked) inventoryTools.selected.set(key, item);
             else inventoryTools.selected.delete(key);
           }
           inventoryTools.message = "";
           syncInventoryTools();
         });
-        label.prepend(wrapper);
+        if (title) title.after(checkbox); else label.appendChild(checkbox);
       }
-      const checkbox = wrapper.querySelector("input");
       const count = [...members.keys()].filter((key) => inventoryTools.selected.has(key)).length;
       checkbox.checked = count === members.size;
       checkbox.indeterminate = count > 0 && count < members.size;
       checkbox.disabled = state.busy;
       checkbox.setAttribute("aria-label", `全选或取消 ${category} 分类的物品`);
-      wrapper.title = `只选择或取消“${category}”下面的物品`;
-      wrapper.style.opacity = state.busy ? ".45" : "1";
+      checkbox.title = `只选择或取消“${category}”下面的物品`;
+      checkbox.style.opacity = state.busy ? ".45" : "1";
     }
   }
 
@@ -2108,7 +2105,7 @@
     if (collection.pending && mode === "listing") { setInventoryMessage("正在读取累计掉落，请稍后再点出售仓库。"); return; }
     const counts = getInventoryCounts();
     const items = [...inventoryTools.selected.values()].filter((item) => hasVisibleStock(item, counts));
-    if (!items.length) { setInventoryMessage("先点“批量选择”默认勾选当前显示的合格物品；可逐项取消不处理的物品。"); return; }
+    if (!items.length) { setInventoryMessage("先点“批量选择”，再勾选物品或使用标题后的分类全选框。"); return; }
     if (batch.phase !== "idle") closeBatch();
     inventoryTools.message = "";
     inventoryTools.currentKey = itemKey(items[0]);
@@ -2192,7 +2189,7 @@
     const core = findTradeCore();
     const counts = getInventoryCounts();
     for (const [key, item] of inventoryTools.selected) {
-      if (!hasVisibleStock(item, counts)) { inventoryTools.selected.delete(key); inventoryTools.seenKeys.delete(key); }
+      if (!hasVisibleStock(item, counts)) inventoryTools.selected.delete(key);
     }
     for (const panel of document.querySelectorAll('[class*="Inventory_inventory__"]')) {
       bindInventorySelection(panel);
@@ -2213,8 +2210,7 @@
           if (state.busy) return;
           if (action === "select") {
             inventoryTools.selecting = !inventoryTools.selecting;
-            inventoryTools.seenKeys.clear();
-            if (!inventoryTools.selecting) inventoryTools.selected.clear();
+            inventoryTools.selected.clear();
           }
           inventoryTools.message = "";
           syncInventoryTools();
@@ -2234,14 +2230,6 @@
         }
       }
       const candidates = visible(panel) ? inventoryCandidates(panel, core) : [];
-      if (inventoryTools.selecting && !state.busy) {
-        for (const { item } of candidates) {
-          const key = itemKey(item);
-          if (inventoryTools.seenKeys.has(key)) continue;
-          inventoryTools.seenKeys.add(key);
-          inventoryTools.selected.set(key, item);
-        }
-      }
       syncInventoryCategorySelection(panel, inventoryTools.selecting ? candidates : []);
       const eligibleCount = new Set(candidates.map(({ item }) => itemKey(item))).size;
       const pending = state.pendingTrade;
@@ -2695,7 +2683,6 @@
     if (state.keepKeys.has(key)) {
       state.keepKeys.delete(key);
       state.selectionSeen.delete(key);
-      inventoryTools.seenKeys.delete(key);
     } else {
       state.keepKeys.add(key);
       state.selectedKeys.delete(key);
@@ -3003,7 +2990,6 @@
         state.message = "";
         Object.assign(batch, { phase: "idle", source: "queue", mode: "listing", rows: [], core: null, connection: null, stopped: false, cancelRead: null });
         inventoryTools.selected.clear();
-        inventoryTools.seenKeys.clear();
         inventoryTools.selecting = false;
         inventoryTools.message = "";
         inventoryTools.currentKey = "";
