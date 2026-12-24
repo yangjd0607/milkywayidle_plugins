@@ -1,9 +1,9 @@
 // ==UserScript==
 // @name         MWI 战利品待售队列 - 智能出售
 // @namespace    https://github.com/yangjd0607/milkywayidle_plugins/battle-loot-sale
-// @version      20261221.0.10.12
+// @version      20261221.0.10.13
 // @author       NoTimeee
-// @description  自动获取战斗战利品，智能出售；背包原位置加入一键开箱、一键出售仓库，手动勾选并统一预览确认。
+// @description  自动获取战斗战利品，按排队比例智能出售；合格物品默认全选，统一预览确认；一键开箱结果消息提醒。
 // @license      MIT
 // @match        https://www.milkywayidlecn.com/game*
 // @match        https://www.milkywayidle.com/game*
@@ -63,7 +63,7 @@
   "use strict";
 
   if (launcherId) document.getElementById(launcherId)?.setAttribute("data-started", "true");
-  const VERSION = "20261221.0.10.12";
+  const VERSION = "20261221.0.10.13";
   const INSTANCE_ATTRIBUTE = "data-mwi-battle-loot-smart-sale";
   if (document.documentElement.hasAttribute(INSTANCE_ATTRIBUTE)) return;
   document.documentElement.setAttribute(INSTANCE_ATTRIBUTE, VERSION);
@@ -75,6 +75,8 @@
   const ADD_BUTTON_ID = `${ROOT_ID}-collect`;
   const MARKET_NAV_ID = `${ROOT_ID}-market-nav`;
   const BATCH_PANEL_ID = `${ROOT_ID}-batch-inline`;
+  const COLLAPSED_TOGGLE_SIZE = 36;
+  const EXPANDED_TOGGLE_SIZE = 48;
   const INVENTORY_TOOLS_CLASS = "mwi-sale-inventory-tools";
   const STORE_PREFIX = "mwi-battle-loot-sale-queue:v1:";
   const ITEM_CONTAINER_SELECTOR = '[class*="Item_itemContainer"]';
@@ -97,8 +99,9 @@
     suppressClickUntil: 0,
     pendingTrade: null,
     selectedKeys: new Set(),
+    selectionSeen: new Set(),
     keepKeys: new Set(),
-    settings: { ratioPercent: 80, bidThreshold: 500, autoCollect: true },
+    settings: { ratioPercent: 80, autoCollect: true },
     lootScope: "",
     lootSeen: {},
     lootLogSeen: {},
@@ -112,9 +115,12 @@
     core: null, connection: null, characterKey: "", cancelRead: null,
     summary: "", createdAt: 0, clearRequested: false,
   };
-  const inventoryTools = { selecting: false, selected: new Map(), host: null, currentKey: "", message: "" };
+  const inventoryTools = { selecting: false, selected: new Map(), seenKeys: new Set(), host: null, currentKey: "", message: "" };
   const inventorySelectionPanels = new WeakSet();
   const inventoryTilePositions = new WeakMap();
+  const openResultReceipts = [];
+  const closedOpenResults = new WeakMap();
+  let toastTimer = 0;
   let coreRoot = null;
   let corePath = null;
   let coreReadSource = "等待游戏状态";
@@ -185,6 +191,22 @@
       ...state.queue.map(itemKey).filter((key) => !state.defaultOrder.includes(key)),
     ];
     state.selectedKeys = new Set([...state.selectedKeys].filter((key) => keys.has(key)));
+    state.selectionSeen = new Set([...state.selectionSeen].filter((key) => keys.has(key)));
+  }
+
+  function syncDefaultQueueSelection(inventory) {
+    if (state.busy) return false;
+    const core = findTradeCore();
+    if (!core || String(core.state?.character?.id) !== state.characterKey) return false;
+    let changed = false;
+    for (const item of state.queue) {
+      const key = itemKey(item);
+      if (!hasVisibleStock(item, inventory)) { state.selectionSeen.delete(key); continue; }
+      if (state.selectionSeen.has(key) || tradeItemProblem(core, item)) continue;
+      state.selectionSeen.add(key);
+      if (!state.selectedKeys.has(key)) { state.selectedKeys.add(key); changed = true; }
+    }
+    return changed;
   }
 
   function selectedQueueItems() {
@@ -221,6 +243,7 @@
   function setQueueItemSelected(item, selected) {
     if (!item || !canSelectQueueItem(item) || state.keepKeys.has(itemKey(item))) return;
     const key = itemKey(item);
+    state.selectionSeen.add(key);
     if (selected) state.selectedKeys.add(key); else state.selectedKeys.delete(key);
     if (batch.phase === "preview") {
       const row = batch.rows.find((candidate) => itemKey(candidate) === key && candidate.status === "ready");
@@ -252,8 +275,9 @@
     state.characterKey = getCharacterKey();
     state.queue = [];
     state.selectedKeys = new Set();
+    state.selectionSeen = new Set();
     state.keepKeys = new Set();
-    state.settings = { ratioPercent: 80, bidThreshold: 500, autoCollect: true };
+    state.settings = { ratioPercent: 80, autoCollect: true };
     state.lootScope = "";
     state.lootSeen = {};
     state.lootLogSeen = {};
@@ -271,9 +295,7 @@
       state.pendingTrade = saved?.pendingTrade?.itemHrid ? saved.pendingTrade : null;
       state.keepKeys = new Set(Array.isArray(saved?.keepKeys) ? saved.keepKeys : []);
       const ratio = Number(saved?.settings?.ratioPercent);
-      const threshold = Number(saved?.settings?.bidThreshold);
       if (Number.isFinite(ratio) && ratio >= 0) state.settings.ratioPercent = ratio;
-      if (Number.isSafeInteger(threshold) && threshold >= 0) state.settings.bidThreshold = threshold;
       state.settings.autoCollect = saved?.settings?.autoCollect !== false;
       state.lootScope = typeof saved?.lootScope === "string" ? saved.lootScope : "";
       state.lootSeen = saved?.lootSeen && typeof saved.lootSeen === "object" ? saved.lootSeen : {};
@@ -672,20 +694,16 @@
       if (bid.price < min || bid.price > max) throw new Error("右一在成交区间外，不能确认成交方式");
       if (!bid.complete) throw new Error("右一同价订单可能超出盘口深度，总数量未确认");
       const ratioHit = ask.quantity / bid.quantity >= state.settings.ratioPercent / 100;
-      const thresholdHit = bid.quantity < state.settings.bidThreshold;
-      if (ratioHit || thresholdHit) {
+      if (ratioHit) {
         decision = "bid";
-        decisionReason = [
-          ratioHit ? `左一总量达到右一的 ${state.settings.ratioPercent}%` : "",
-          thresholdHit ? `右一总量 ${bid.quantity.toLocaleString("zh-CN")}＜${state.settings.bidThreshold.toLocaleString("zh-CN")}` : "",
-        ].filter(Boolean).join("；") + "，按右一出售，余量原价挂单";
+        decisionReason = `左一总量达到右一的 ${state.settings.ratioPercent}%，按右一出售，余量原价挂单`;
       } else {
         // An incomplete ask group might make the ratio true. Do not silently
         // choose the opposite branch based on a truncated quantity.
         if (!ask.complete) throw new Error("左一同价订单可能超出盘口深度，不能确认排队比例");
         price = ask.price;
         decision = "queue";
-        decisionReason = "比例和数量阈值均未达到，原左一同价排队";
+        decisionReason = "排队比例未达到，原左一同价排队";
         if (price <= bid.price) throw new Error("原左一无法避开直接成交，请手动处理");
       }
     } else if (bid.price == null) decisionReason += "；当前确认无买单";
@@ -1083,7 +1101,13 @@
           row.maxQuantity = row.quantity;
         } catch (error) { row.status = "skipped"; row.selected = false; row.reason = error.message; }
       }
-    } catch (error) { batch.phase = "done"; state.busy = false; batch.summary = error.message; }
+    } catch (error) {
+      state.busy = false;
+      Object.assign(batch, { phase: "idle", source: "queue", mode: "listing", rows: [], summary: "" });
+      render();
+      showToast(error.message, true);
+      return;
+    }
     render();
   }
 
@@ -1095,12 +1119,13 @@
     if (owned?.hash !== expectedHash) throw new Error("未读取到当前角色准确的库存物品标识，未开箱");
     const stock = exactTradeStock(core, row);
     const keyStock = row.keyHrid ? exactTradeStock(core, { itemHrid: row.keyHrid, enhancementLevel: 0 }) : null;
+    const previousNativeResult = core.state.openedLootOverrideData;
     if (stock == null || stock < row.quantity || (row.keyHrid && (keyStock == null || keyStock < row.quantity))) throw new Error("箱子或钥匙库存已减少，未开箱");
     state.pendingTrade = { itemHrid: row.itemHrid, enhancementLevel: 0, name: row.name, quantity: row.quantity,
       mode: "open", source: "inventory", submittedAt: Date.now() };
     try { saveState(); } catch (_) { state.pendingTrade = null; throw new Error("无法保存开箱保护记录，未执行"); }
     return new Promise((resolve) => {
-      let finished = false, sent = false, ownCall = false, acknowledged = false;
+      let finished = false, sent = false, ownCall = false, acknowledged = false, openedResult = null;
       let timeout, poll;
       const originalSend = connection.send;
       const finish = (status, reason) => {
@@ -1112,7 +1137,8 @@
         connection.removeEventListener("close", onClose);
         connection.removeEventListener("error", onClose);
         if (connection.send === observedSend) connection.send = originalSend;
-        resolve({ status, reason });
+        resolve({ status, reason, gainedItems: status === "success" ? openedResult?.gainedItems || [] : [],
+          grantedBuffs: status === "success" ? openedResult?.grantedBuffs || [] : [] });
       };
       const verifyInventory = () => {
         if (!acknowledged || finished) return;
@@ -1146,6 +1172,10 @@
           || (opened.hash && opened.hash !== expectedHash)) {
           finish("uncertain", "开箱回报与本次请求不一致，请核对原生结果"); return;
         }
+        openedResult = data;
+        openResultReceipts.push({ itemHrid: row.itemHrid, quantity: row.quantity, characterKey: batch.characterKey,
+          previous: previousNativeResult, nativeData: null, expiresAt: Date.now() + 5000 });
+        requestAnimationFrame(dismissOwnedOpenResults);
         acknowledged = true;
         verifyInventory();
       };
@@ -1185,6 +1215,8 @@
           row.status = result.status;
           row.reason = result.reason;
           if (result.status !== "success") { batch.stopped = true; break; }
+          row.gainedItems = result.gainedItems;
+          row.grantedBuffs = result.grantedBuffs;
           completeTradeRow(row);
         } catch (error) {
           row.status = state.pendingTrade ? "uncertain" : "skipped";
@@ -1197,11 +1229,97 @@
       }
     } finally {
       state.busy = false;
-      batch.phase = "done";
-      batch.summary = `批量开箱${batch.stopped ? "已停止" : "结束"}：成功 ${rows.filter((row) => row.status === "success").length} 项，跳过 ${rows.filter((row) => row.status === "skipped").length} 项。${state.pendingTrade ? "有一项结果待核对，不会自动重试。" : "产出保留在仓库，不自动出售。"}`;
+      const message = openCompletionMessage(rows);
+      const warning = batch.stopped || rows.some((row) => row.status !== "success");
+      Object.assign(batch, { phase: "idle", source: "queue", mode: "listing", rows: [], summary: "", stopped: false });
       try { flushDeferredLoot(); } catch (error) { state.collectionError = error.message; }
       render();
+      showToast(message, warning);
     }
+  }
+
+  function dismissOwnedOpenResults() {
+    const now = Date.now();
+    for (let i = openResultReceipts.length - 1; i >= 0; i -= 1) {
+      if (openResultReceipts[i].expiresAt < now || openResultReceipts[i].characterKey !== state.characterKey) openResultReceipts.splice(i, 1);
+    }
+    if (!openResultReceipts.length) return;
+    const core = findTradeCore();
+    if (String(core?.state?.character?.id) !== state.characterKey) return;
+    const nativeData = core.state.openedLootOverrideData;
+    if (!nativeData) return;
+    const opened = nativeData.openedItem;
+    const receipt = openResultReceipts.find((entry) => entry.nativeData === nativeData
+      || (!entry.nativeData && nativeData !== entry.previous && opened?.itemHrid === entry.itemHrid
+        && Number(opened.enhancementLevel || 0) === 0 && Number(opened.count) === entry.quantity));
+    if (!receipt) return;
+    receipt.nativeData = nativeData;
+    for (const panel of document.querySelectorAll('[class*="Inventory_inventory__"]')) {
+      try {
+        for (let fiber = findReactFiber(panel), depth = 0; fiber && depth < 64; fiber = fiber.return, depth += 1) {
+          const host = fiber.stateNode;
+          if (typeof host?.closeOpenedLootModal !== "function" || host.state?.openedLootOverrideData !== nativeData) continue;
+          if (closedOpenResults.get(host) !== nativeData) {
+            // Use the native display-close handler only for this exact receipt.
+            // Manual openings and all game/socket handlers remain untouched.
+            host.closeOpenedLootModal();
+            closedOpenResults.set(host, nativeData);
+          }
+          break;
+        }
+      } catch (_) { /* Closing a result view must never affect operation acknowledgement. */ }
+    }
+  }
+
+  function openCompletionMessage(rows) {
+    const successes = rows.filter((row) => row.status === "success");
+    const total = successes.reduce((sum, row) => sum + BigInt(row.quantity), 0n);
+    const rewards = new Map();
+    let buffs = 0;
+    for (const row of successes) {
+      for (const item of Array.isArray(row.gainedItems) ? row.gainedItems : []) {
+        if (!item?.itemHrid || !Number.isSafeInteger(Number(item.count)) || Number(item.count) <= 0) continue;
+        const key = itemKey(item), previous = rewards.get(key);
+        rewards.set(key, { ...item, count: (previous?.count || 0n) + BigInt(item.count) });
+      }
+      buffs += row.grantedBuffs?.length || 0;
+    }
+    const lines = [`开箱${batch.stopped ? "已停止" : "完成"}：成功 ${successes.length} 类，共 ${total.toLocaleString("zh-CN")} 个。`];
+    const core = batch.core;
+    if (rewards.size) lines.push("获得：" + [...rewards.values()].map((item) => {
+      const key = `itemNames.${item.itemHrid}`;
+      let translated;
+      try { translated = core?.props?.t?.(key); } catch (_) { /* Use item definitions below. */ }
+      const name = translated && translated !== key ? translated : getItemDetailMap()?.[item.itemHrid]?.name || item.itemHrid;
+      return `${name}${item.enhancementLevel > 0 ? ` +${item.enhancementLevel}` : ""} × ${item.count.toLocaleString("zh-CN")}`;
+    }).join("、"));
+    if (buffs) lines.push(`获得增益 ${buffs} 项。`);
+    const failed = rows.filter((row) => row.status === "skipped" || row.status === "uncertain");
+    if (failed.length) lines.push(failed.map((row) => `${row.name}：${row.reason}`).join("；"));
+    if (state.pendingTrade) lines.push("有一项结果待核对，已保留保护，不会自动重试。请检查箱子和钥匙库存。");
+    return lines.join("\n");
+  }
+
+  function showToast(message, warning = false) {
+    const id = `${ROOT_ID}-toast`;
+    document.getElementById(id)?.remove();
+    clearTimeout(toastTimer);
+    const toast = document.createElement("div");
+    toast.id = id;
+    toast.setAttribute("role", warning ? "alert" : "status");
+    toast.style.cssText = `position:fixed;right:12px;bottom:max(12px,env(safe-area-inset-bottom));z-index:2147483647;box-sizing:border-box;width:min(360px,calc(100vw - 24px));padding:10px 32px 10px 12px;border:1px solid ${warning ? "#d5a369" : "#6aa98a"};border-radius:8px;background:#17243f;color:#eef2ff;font:12px/1.5 system-ui,-apple-system,sans-serif;box-shadow:0 5px 20px #0006;white-space:pre-wrap`;
+    const content = document.createElement("div");
+    content.style.cssText = "max-height:30vh;overflow:auto;overflow-wrap:anywhere";
+    content.textContent = message;
+    const close = document.createElement("button");
+    close.type = "button";
+    close.setAttribute("aria-label", "关闭开箱消息");
+    close.textContent = "×";
+    close.style.cssText = "position:absolute;right:3px;top:3px;width:26px;height:26px;border:0;border-radius:4px;background:transparent;color:#fff;font-size:20px;cursor:pointer";
+    close.addEventListener("click", () => { clearTimeout(toastTimer); toast.remove(); });
+    toast.append(content, close);
+    document.body.appendChild(toast);
+    toastTimer = setTimeout(() => toast.remove(), warning ? 15000 : 10000);
   }
 
   function rememberMarketQuote(item, quote) {
@@ -1569,7 +1687,7 @@
     }
     const items = [...fresh.values()];
     const saved = { lootLogSeen: state.lootLogSeen, lootLogMigrated: state.lootLogMigrated,
-      queue: state.queue, deferredLoot: state.deferredLoot, selectedKeys: state.selectedKeys, defaultOrder: state.defaultOrder };
+      queue: state.queue, deferredLoot: state.deferredLoot, selectedKeys: state.selectedKeys, selectionSeen: state.selectionSeen, defaultOrder: state.defaultOrder };
     try {
       state.lootLogSeen = checkpoints;
       state.lootLogMigrated = true;
@@ -1852,6 +1970,7 @@
     state.queue = [];
     state.deferredLoot = [];
     state.selectedKeys.clear();
+    state.selectionSeen.clear();
     state.defaultOrder = [];
     state.sortMode = "default";
     state.current = 0;
@@ -1914,6 +2033,7 @@
       const item = inventoryItemFromTile(tile, findTradeCore());
       if (!item) { setInventoryMessage("该物品暂不可选：仅支持库存已读取、未锁定且未保留的普通物品。"); return; }
       const key = itemKey(item);
+      inventoryTools.seenKeys.add(key);
       if (inventoryTools.selected.has(key)) inventoryTools.selected.delete(key);
       else inventoryTools.selected.set(key, item);
       inventoryTools.message = "";
@@ -1930,6 +2050,53 @@
       .map((tile) => ({ tile, item: inventoryItemFromTile(tile, core) })).filter(({ item }) => item);
   }
 
+  function syncInventoryCategorySelection(panel, candidates) {
+    const gridSelector = '[class*="Inventory_itemGrid__"]';
+    for (const grid of panel.querySelectorAll(gridSelector)) {
+      const label = [...grid.children].find((node) => node.matches('[class*="Inventory_label__"]'));
+      if (!label) continue;
+      const members = new Map(candidates.filter(({ tile }) => tile.closest(gridSelector) === grid)
+        .map(({ item }) => [itemKey(item), item]));
+      let wrapper = label.querySelector(".mwi-inventory-category-select");
+      if (!members.size) { wrapper?.remove(); continue; }
+      const category = text(label.querySelector('[class*="Inventory_categoryButton"]'))
+        || [...label.childNodes].find((node) => node.nodeType === Node.TEXT_NODE && node.textContent.trim())?.textContent.trim() || "当前分类";
+      if (!wrapper) {
+        wrapper = document.createElement("label");
+        wrapper.className = "mwi-inventory-category-select";
+        wrapper.style.cssText = "display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;margin:0 4px 0 0;vertical-align:middle;cursor:pointer;user-select:none";
+        const checkbox = document.createElement("input");
+        checkbox.type = "checkbox";
+        checkbox.style.cssText = "appearance:auto;-webkit-appearance:checkbox;display:block;box-sizing:border-box;flex:none;width:16px;height:16px;min-width:16px;min-height:16px;margin:0;padding:0;accent-color:#5e8bd9;cursor:pointer";
+        wrapper.appendChild(checkbox);
+        wrapper.addEventListener("click", (event) => event.stopPropagation());
+        checkbox.addEventListener("change", (event) => {
+          event.stopPropagation();
+          if (!inventoryTools.selecting || state.busy) return;
+          const current = inventoryCandidates(panel, findTradeCore());
+          for (const { tile, item } of current) {
+            if (tile.closest(gridSelector) !== grid) continue;
+            const key = itemKey(item);
+            inventoryTools.seenKeys.add(key);
+            if (checkbox.checked) inventoryTools.selected.set(key, item);
+            else inventoryTools.selected.delete(key);
+          }
+          inventoryTools.message = "";
+          syncInventoryTools();
+        });
+        label.prepend(wrapper);
+      }
+      const checkbox = wrapper.querySelector("input");
+      const count = [...members.keys()].filter((key) => inventoryTools.selected.has(key)).length;
+      checkbox.checked = count === members.size;
+      checkbox.indeterminate = count > 0 && count < members.size;
+      checkbox.disabled = state.busy;
+      checkbox.setAttribute("aria-label", `全选或取消 ${category} 分类的物品`);
+      wrapper.title = `只选择或取消“${category}”下面的物品`;
+      wrapper.style.opacity = state.busy ? ".45" : "1";
+    }
+  }
+
   function setInventoryMessage(message) {
     inventoryTools.message = message;
     syncInventoryTools();
@@ -1941,7 +2108,7 @@
     if (collection.pending && mode === "listing") { setInventoryMessage("正在读取累计掉落，请稍后再点出售仓库。"); return; }
     const counts = getInventoryCounts();
     const items = [...inventoryTools.selected.values()].filter((item) => hasVisibleStock(item, counts));
-    if (!items.length) { setInventoryMessage("先点“批量选择”，勾选要处理的库存物品；默认不会选中全部仓库。"); return; }
+    if (!items.length) { setInventoryMessage("先点“批量选择”默认勾选当前显示的合格物品；可逐项取消不处理的物品。"); return; }
     if (batch.phase !== "idle") closeBatch();
     inventoryTools.message = "";
     inventoryTools.currentKey = itemKey(items[0]);
@@ -2025,7 +2192,7 @@
     const core = findTradeCore();
     const counts = getInventoryCounts();
     for (const [key, item] of inventoryTools.selected) {
-      if (!hasVisibleStock(item, counts)) inventoryTools.selected.delete(key);
+      if (!hasVisibleStock(item, counts)) { inventoryTools.selected.delete(key); inventoryTools.seenKeys.delete(key); }
     }
     for (const panel of document.querySelectorAll('[class*="Inventory_inventory__"]')) {
       bindInventorySelection(panel);
@@ -2046,6 +2213,7 @@
           if (state.busy) return;
           if (action === "select") {
             inventoryTools.selecting = !inventoryTools.selecting;
+            inventoryTools.seenKeys.clear();
             if (!inventoryTools.selecting) inventoryTools.selected.clear();
           }
           inventoryTools.message = "";
@@ -2065,7 +2233,16 @@
           button.setAttribute("aria-label", `${label}，当前已选 ${inventoryTools.selected.size} 项`);
         }
       }
-      const candidates = inventoryTools.selecting && visible(panel) ? inventoryCandidates(panel, core) : [];
+      const candidates = visible(panel) ? inventoryCandidates(panel, core) : [];
+      if (inventoryTools.selecting && !state.busy) {
+        for (const { item } of candidates) {
+          const key = itemKey(item);
+          if (inventoryTools.seenKeys.has(key)) continue;
+          inventoryTools.seenKeys.add(key);
+          inventoryTools.selected.set(key, item);
+        }
+      }
+      syncInventoryCategorySelection(panel, inventoryTools.selecting ? candidates : []);
       const eligibleCount = new Set(candidates.map(({ item }) => itemKey(item))).size;
       const pending = state.pendingTrade;
       const readiness = inventoryTools.selecting && visible(panel) && !eligibleCount
@@ -2078,7 +2255,8 @@
       const messageNode = host.querySelector("[data-inventory-message]");
       if (messageNode.textContent !== message) messageNode.textContent = message;
       messageNode.style.cssText = message ? "display:block;margin:4px 0;color:#e8ca8f;font-size:11px;overflow-wrap:anywhere" : "display:none";
-      const eligible = new Set(candidates.map(({ tile }) => tile));
+      const tileCandidates = inventoryTools.selecting ? candidates : [];
+      const eligible = new Set(tileCandidates.map(({ tile }) => tile));
       for (const marked of panel.querySelectorAll("[data-mwi-sale-inventory-tile]")) {
         if (!eligible.has(marked)) {
           marked.querySelector(".mwi-inventory-pick")?.remove();
@@ -2091,7 +2269,7 @@
           inventoryTilePositions.delete(marked);
         }
       }
-      for (const { tile, item } of candidates) {
+      for (const { tile, item } of tileCandidates) {
         const key = itemKey(item);
         let checkbox = tile.querySelector(".mwi-inventory-pick");
         if (!checkbox) {
@@ -2117,6 +2295,7 @@
       }
     }
     renderInventoryOperation();
+    dismissOwnedOpenResults();
   }
 
   function installStyle() {
@@ -2128,11 +2307,11 @@
     const nonce = document.querySelector("script[nonce],style[nonce]")?.nonce;
     if (nonce) style.nonce = nonce;
     style.textContent = `
-      #${ROOT_ID}{position:fixed;z-index:2147483646;width:48px;height:48px;color:#eef4ff;font:13px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;pointer-events:none}
-      #${ROOT_ID} .mwi-sale-toggle{position:relative;display:grid;place-items:center;width:48px;height:48px;padding:5px;border:1px solid #9abaff;border-radius:14px;background:rgba(36,58,112,.96);color:#fff;box-shadow:0 5px 18px rgba(0,0,0,.4);cursor:grab;touch-action:none;user-select:none;pointer-events:auto}
+      #${ROOT_ID}{position:fixed;z-index:2147483646;width:36px;height:36px;color:#eef4ff;font:13px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;pointer-events:none}
+      #${ROOT_ID} .mwi-sale-toggle{position:relative;box-sizing:border-box;display:grid;place-items:center;width:36px;height:36px;padding:4px;border:1px solid #9abaff;border-radius:10px;background:rgba(36,58,112,.96);color:#fff;box-shadow:0 5px 18px rgba(0,0,0,.4);cursor:grab;touch-action:none;user-select:none;pointer-events:auto}
       #${ROOT_ID} .mwi-sale-toggle:active{cursor:grabbing}
-      #${ROOT_ID} .mwi-sale-toggle[data-open="true"]{border-color:#ffd98a}
-      #${ROOT_ID} .mwi-sale-badge{position:absolute;top:-6px;right:-7px;min-width:16px;padding:1px 4px;border-radius:10px;background:#d14f66;color:white;font-size:11px;line-height:16px;text-align:center}
+      #${ROOT_ID} .mwi-sale-toggle[data-open="true"]{width:48px;height:48px;padding:5px;border-radius:14px;border-color:#ffd98a}
+      #${ROOT_ID} .mwi-sale-badge{position:absolute;top:-4px;right:-4px;min-width:14px;padding:0 3px;border-radius:9px;background:#d14f66;color:white;font-size:10px;line-height:14px;text-align:center}
       #${ROOT_ID} .mwi-sale-card{position:fixed;box-sizing:border-box;width:min(400px,calc(100vw - 16px));max-height:70vh;overflow:auto;background:rgba(22,29,55,.97);border:1px solid rgba(126,158,255,.65);border-radius:10px;box-shadow:0 8px 28px rgba(0,0,0,.4);padding:10px;pointer-events:auto;backdrop-filter:blur(5px)}
       #${ROOT_ID} .mwi-sale-title{display:flex;justify-content:space-between;align-items:center;font-weight:700;margin-bottom:6px}
       #${ROOT_ID} .mwi-sale-close{border:0;border-radius:4px;background:#26385f;color:#fff;min-width:28px;min-height:28px;font-size:20px;line-height:1;cursor:pointer}
@@ -2158,7 +2337,8 @@
       #${ROOT_ID} .mwi-sale-current-name{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
       #${ROOT_ID} .mwi-sale-current-detail small{color:#d8e1f8;font-size:11px;white-space:nowrap}
       #${ROOT_ID} .mwi-sale-icon,#${ROOT_ID} .mwi-sale-bubble-icon{display:grid;place-items:center;width:28px;height:28px;flex:none}
-      #${ROOT_ID} .mwi-sale-bubble-icon{width:34px;height:34px;font-size:22px}
+      #${ROOT_ID} .mwi-sale-bubble-icon{width:24px;height:24px;font-size:18px}
+      #${ROOT_ID} .mwi-sale-toggle[data-open="true"] .mwi-sale-bubble-icon{width:34px;height:34px;font-size:22px}
       #${ROOT_ID} .mwi-sale-icon svg,#${ROOT_ID} .mwi-sale-bubble-icon svg{width:100%;height:100%}
       #${ROOT_ID} .mwi-sale-icon-fallback{color:#e5d5a4;font-size:22px}
       #${ROOT_ID} .mwi-sale-items{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:5px;max-height:154px;overflow-y:auto;margin:6px 0 10px;padding:2px}
@@ -2171,7 +2351,7 @@
       #${ROOT_ID} .mwi-sale-select-row button{border:1px solid #667aa8;border-radius:4px;background:#26385f;color:#e8efff;padding:4px 7px;cursor:pointer;font:inherit}
       #${ROOT_ID} .mwi-sale-select-row button[aria-pressed="true"]{background:#3b65a0;border-color:#b4cdff}
       #${ROOT_ID} .mwi-sale-selection-count{margin-left:auto;color:#ffdc92}
-      #${ROOT_ID} .mwi-sale-work-badge{position:absolute;left:0;bottom:-8px;width:48px;border-radius:4px;background:#735228;color:#ffebbc;font-size:10px;line-height:14px;pointer-events:none}
+      #${ROOT_ID} .mwi-sale-work-badge{position:absolute;left:0;bottom:-8px;width:100%;border-radius:4px;background:#735228;color:#ffebbc;font-size:10px;line-height:14px;pointer-events:none}
       #${ROOT_ID} .mwi-sale-stock-badge,#${MARKET_NAV_ID} .mwi-sale-stock-badge{position:absolute;right:0;bottom:0;max-width:100%;padding:0 2px;border-radius:4px;background:rgba(12,20,39,.91);color:#f1e4ae;font-size:9px;line-height:12px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
       #${ROOT_ID} .mwi-sale-price{margin:6px 0 10px;padding:7px;border:1px solid #455878;border-radius:6px;background:#1c2947;font-size:11px}
       #${ROOT_ID} .mwi-sale-price-line{display:flex;justify-content:space-between;gap:6px;margin:2px 0}
@@ -2295,8 +2475,11 @@
     const x = viewport?.offsetLeft || 0, y = viewport?.offsetTop || 0;
     const viewWidth = viewport?.width || window.innerWidth;
     const viewHeight = viewport?.height || window.innerHeight;
-    state.position.x = Math.max(x + 8, Math.min(x + viewWidth - 56, state.position.x));
-    state.position.y = Math.max(y + 8, Math.min(y + viewHeight - 56, state.position.y));
+    const toggleSize = state.expanded ? EXPANDED_TOGGLE_SIZE : COLLAPSED_TOGGLE_SIZE;
+    root.style.width = `${toggleSize}px`;
+    root.style.height = `${toggleSize}px`;
+    state.position.x = Math.max(x + 8, Math.min(x + viewWidth - toggleSize - 8, state.position.x));
+    state.position.y = Math.max(y + 8, Math.min(y + viewHeight - toggleSize - 8, state.position.y));
     root.style.left = `${state.position.x}px`;
     root.style.top = `${state.position.y}px`;
     const panel = root.querySelector(".mwi-sale-card");
@@ -2318,10 +2501,10 @@
       grid.scrollTop = scrollTop;
     }
     const { width, height } = panel.getBoundingClientRect();
-    const left = Math.max(x + 8, Math.min(x + viewWidth - width - 8, state.position.x + 48 - width));
+    const left = Math.max(x + 8, Math.min(x + viewWidth - width - 8, state.position.x + toggleSize - width));
     const top = state.position.y >= y + height + 16
       ? state.position.y - height - 8
-      : Math.min(y + viewHeight - height - 8, state.position.y + 56);
+      : Math.min(y + viewHeight - height - 8, state.position.y + toggleSize + 8);
     panel.style.left = `${left}px`;
     panel.style.top = `${Math.max(y + 8, top)}px`;
   }
@@ -2511,6 +2694,8 @@
     const key = itemKey(item);
     if (state.keepKeys.has(key)) {
       state.keepKeys.delete(key);
+      state.selectionSeen.delete(key);
+      inventoryTools.seenKeys.delete(key);
     } else {
       state.keepKeys.add(key);
       state.selectedKeys.delete(key);
@@ -2535,7 +2720,7 @@
     const inventory = getInventoryCounts();
     panel.innerHTML = `<section aria-label="智能出售图标">
       <h3>${preview ? "核对后一次确认" : batch.phase === "preparing" ? "读取报价中" : batch.phase === "running" ? "正在处理" : "处理结果"}</h3>
-      <div class="mwi-batch-note mwi-sale-grid-help">默认不勾选，点图标选择要出售的物品；左上角显示勾选，右下角为本次数量。数量默认全部准确库存，可用上方按钮修改。</div>
+      <div class="mwi-batch-note mwi-sale-grid-help">默认全选合格物品，点图标可取消；左上角显示勾选，右下角为本次数量。数量默认全部准确库存，可用上方按钮修改。</div>
       <div class="mwi-batch-scroll mwi-sale-icon-grid">${batch.rows.map((row, index) => iconTileMarkup(row, index, inventory, row)).join("")}</div>
       ${preview ? '<div class="mwi-batch-note" data-batch-total></div>' : ""}
       <div class="mwi-batch-note mwi-batch-warn" role="status">${escapeHtml(batch.summary)}</div>
@@ -2567,6 +2752,7 @@
     const working = ["preparing", "running"].includes(batch.phase) || (batch.source === "inventory" && state.busy);
     const hasBatch = batch.source === "queue" && batch.phase !== "idle";
     const inventory = getInventoryCounts();
+    syncDefaultQueueSelection(inventory);
     clearHiddenSelections(inventory);
     const visibleCount = visibleQueueEntries(inventory).length;
     inventoryVisibility = inventoryVisibilityKey(inventory);
@@ -2584,9 +2770,8 @@
       ${state.pendingTrade ? `<div class="mwi-sale-pending">${escapeHtml(state.pendingTrade.name)} 的上次操作待核对。${state.pendingTrade.mode === "open" ? "请检查箱子、钥匙库存和原生开箱结果。" : "请检查我的挂单和成交记录。"}<button type="button" data-action="acknowledge-trade" ${state.busy ? "disabled" : ""}>已核对：解除保护并移除该项</button></div>` : ""}
       <details class="mwi-sale-more" ${moreOpen ? "open" : ""}><summary>设置与更多</summary>
       <div class="mwi-sale-policy"><label>排队比例 <input type="number" data-setting="ratioPercent" min="0" step="0.1" value="${state.settings.ratioPercent}" ${working ? "disabled" : ""}> %</label>
-      <label>右一数量＜ <input type="number" data-setting="bidThreshold" min="0" step="1" value="${state.settings.bidThreshold}" ${working ? "disabled" : ""}></label>
       <label><input type="checkbox" data-setting="autoCollect" ${state.settings.autoCollect ? "checked" : ""} ${working ? "disabled" : ""}>自动收集</label></div>
-      <div class="mwi-sale-batch-note">最优价高于右一直接挂单；等于右一时，左一总量≥右一总量×${state.settings.ratioPercent}% 或右一总量＜${state.settings.bidThreshold}，挂右一；否则左一排队。</div>
+      <div class="mwi-sale-batch-note">最优价高于右一直接挂单；等于右一时，左一总量≥右一总量×${state.settings.ratioPercent}% 才挂右一，否则左一排队。</div>
       <div class="mwi-sale-batch-note" data-runtime-status>${escapeHtml(`${executionSource} · ${coreReadSource}`)}</div>
       <div class="mwi-sale-batch-note" data-current-name>${current ? `当前：${escapeHtml(current.name)}` : "队列为空"}</div>
       <div class="mwi-sale-row"><button data-action="open" ${!current || state.busy ? "disabled" : ""}>查看市场</button><button data-action="prev" ${!current || state.busy ? "disabled" : ""}>上一项</button><button data-action="next" ${!current || state.busy ? "disabled" : ""}>下一项</button><button data-action="remove" ${!current || state.busy ? "disabled" : ""}>删除当前</button></div>
@@ -2617,8 +2802,7 @@
       if (working) return;
       const key = input.dataset.setting;
       const value = key === "autoCollect" ? input.checked : Number(input.value);
-      if (key !== "autoCollect" && (!input.value.trim() || !Number.isFinite(value) || value < 0
-        || (key === "bidThreshold" && !Number.isSafeInteger(value)))) {
+      if (key !== "autoCollect" && (!input.value.trim() || !Number.isFinite(value) || value < 0)) {
         input.value = state.settings[key]; return;
       }
       state.settings[key] = value;
@@ -2767,8 +2951,9 @@
 
   function refreshInventoryDisplay() {
     const inventory = getInventoryCounts();
+    const selectionChanged = syncDefaultQueueSelection(inventory);
     clearHiddenSelections(inventory);
-    if (inventoryVisibilityKey(inventory) !== inventoryVisibility) { render(); return; }
+    if (selectionChanged || inventoryVisibilityKey(inventory) !== inventoryVisibility) { render(); return; }
     const current = getCurrent();
     const root = document.getElementById(ROOT_ID);
     if (batch.phase === "idle") {
@@ -2818,6 +3003,7 @@
         state.message = "";
         Object.assign(batch, { phase: "idle", source: "queue", mode: "listing", rows: [], core: null, connection: null, stopped: false, cancelRead: null });
         inventoryTools.selected.clear();
+        inventoryTools.seenKeys.clear();
         inventoryTools.selecting = false;
         inventoryTools.message = "";
         inventoryTools.currentKey = "";
