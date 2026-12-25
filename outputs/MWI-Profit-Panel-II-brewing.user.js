@@ -2,7 +2,7 @@
 // @name           MWI Profit Panel II - 收益2（多步冲泡）
 // @name:en        MWI Profit Panel II - Profit 2 (Multi-step Brewing)
 // @namespace      http://tampermonkey.net/mwi-profit-panel-2
-// @version        20261226.0.10.106
+// @version        20261226.0.10.107
 // @description    milkywayidle游戏利润插件，在右面板添加了根据当前市场数据计算出来的收益详情，掉落记录展示了掉落详情
 // @description:en The milkywayidle game profit plugin adds profit details calculated based on current market data to the right panel, and the drop log displays drop details.
 // @author       MengLan、Q7
@@ -767,19 +767,19 @@
     }
     let _cachedGamePageInstance = null;
     let _pageBridgeInjected = false;
-    const PAGE_BRIDGE_VERSION = '5';
+    const PAGE_BRIDGE_VERSION = '6';
     const PAGE_BRIDGE_EVENT = 'mwi-profit2:go-to-action-v3';
     const PAGE_BRIDGE_I18N_EVENT = 'mwi-profit2:get-i18n-v4';
     const PAGE_BRIDGE_ASSETS_EVENT = 'mwi-profit2:get-assets-v5';
     const PAGE_BRIDGE_SOURCE = `(function(){
 var rootEl=document.documentElement;
-if(window.__MWIProfitPanel2_BridgeV3&&window.__MWIProfitPanel2_BridgeV3.version>=5){
-  if(rootEl){rootEl.dataset.mwiProfit2BridgeReady='1';rootEl.dataset.mwiProfit2BridgeVer='5';}
+if(window.__MWIProfitPanel2_BridgeV3&&window.__MWIProfitPanel2_BridgeV3.version>=6){
+  if(rootEl){rootEl.dataset.mwiProfit2BridgeReady='1';rootEl.dataset.mwiProfit2BridgeVer='6';}
   return;
 }
-if(rootEl){rootEl.dataset.mwiProfit2BridgeReady='1';rootEl.dataset.mwiProfit2BridgeVer='5';}
-function isLiveGame(g){
-  if(!g||typeof g.handleGoToAction!=='function')return false;
+if(rootEl){rootEl.dataset.mwiProfit2BridgeReady='1';rootEl.dataset.mwiProfit2BridgeVer='6';}
+function isLiveGame(g,market){
+  if(!g||typeof g[market?'handleGoToMarketplace':'handleGoToAction']!=='function')return false;
   if(g._isMounted===false)return false;
   try{
     if(g.updater&&typeof g.updater.isMounted==='function'&&g.updater.isMounted(g)===false)return false;
@@ -801,7 +801,7 @@ function getOwnKeys(el){
   }catch(e){}
   return out;
 }
-function extractElementHandles(el){
+function extractElementHandles(el,market){
   var res={fiber:null,propsHandler:null};
   if(!el)return res;
   var keys=getOwnKeys(el);
@@ -812,7 +812,7 @@ function extractElementHandles(el){
     }else if(!res.propsHandler&&key.indexOf('__reactProps$')===0){
       try{
         var p=el[key];
-        if(p&&typeof p.goToActionHandler==='function')res.propsHandler=p.goToActionHandler;
+        if(p&&typeof p[market?'goToMarketplaceHandler':'goToActionHandler']==='function')res.propsHandler=p[market?'goToMarketplaceHandler':'goToActionHandler'];
       }catch(e){}
     }
   }
@@ -827,36 +827,36 @@ function extractElementHandles(el){
   }
   return res;
 }
-function checkFiberNode(f){
+function checkFiberNode(f,market){
   if(!f)return null;
   var pair=[f,f.alternate],propRunner=null;
   for(var i=0;i<pair.length;i++){
     var node=pair[i];
     if(!node)continue;
     var sn=node.stateNode;
-    if(isLiveGame(sn)){
-      return{game:sn,fn:function(g){return function(h,c){return g.handleGoToAction(h,c);};}(sn),via:'stateNode'};
+    if(isLiveGame(sn,market)){
+      return{game:sn,fn:function(g){return function(h,c){return g[market?'handleGoToMarketplace':'handleGoToAction'](h,c);};}(sn),via:'stateNode'};
     }
     if(!propRunner){
       var mp=node.memoizedProps;
-      if(mp&&typeof mp.goToActionHandler==='function'){
-        propRunner={game:null,fn:mp.goToActionHandler,via:'memoizedProps'};
+      if(mp&&typeof mp[market?'goToMarketplaceHandler':'goToActionHandler']==='function'){
+        propRunner={game:null,fn:mp[market?'goToMarketplaceHandler':'goToActionHandler'],via:'memoizedProps'};
       }else{
         var pp=node.pendingProps;
-        if(pp&&typeof pp.goToActionHandler==='function'){
-          propRunner={game:null,fn:pp.goToActionHandler,via:'pendingProps'};
+        if(pp&&typeof pp[market?'goToMarketplaceHandler':'goToActionHandler']==='function'){
+          propRunner={game:null,fn:pp[market?'goToMarketplaceHandler':'goToActionHandler'],via:'pendingProps'};
         }
       }
     }
   }
   return propRunner;
 }
-function findRunnerFromFiber(start){
+function findRunnerFromFiber(start,market){
   if(!start)return null;
   var propFallback=null;
   var cur=start,up=0;
   while(cur&&up<300){
-    var hit=checkFiberNode(cur);
+    var hit=checkFiberNode(cur,market);
     if(hit){
       if(hit.game)return hit;
       if(!propFallback)propFallback=hit;
@@ -871,7 +871,7 @@ function findRunnerFromFiber(start){
     if(!n)continue;
     if(seenSet){if(seenSet.has(n))continue;seenSet.add(n);}
     visited++;
-    var hit2=checkFiberNode(n);
+    var hit2=checkFiberNode(n,market);
     if(hit2){
       if(hit2.game)return hit2;
       if(!propFallback)propFallback=hit2;
@@ -881,22 +881,22 @@ function findRunnerFromFiber(start){
   }
   return propFallback;
 }
-function inspectElement(el){
+function inspectElement(el,market){
   if(!el)return null;
-  var h=extractElementHandles(el);
-  var r=findRunnerFromFiber(h.fiber);
+  var h=extractElementHandles(el,market);
+  var r=findRunnerFromFiber(h.fiber,market);
   if(r)return r;
   if(h.propsHandler)return{game:null,fn:h.propsHandler,via:'reactProps'};
   return null;
 }
-function findActionRunner(){
-  if(window.mwi&&isLiveGame(window.mwi.game)){
+function findActionRunner(market){
+  if(window.mwi&&isLiveGame(window.mwi.game,market)){
     var mg=window.mwi.game;
-    return{game:mg,fn:function(h,c){return mg.handleGoToAction(h,c);},via:'window.mwi'};
+    return{game:mg,fn:function(h,c){return mg[market?'handleGoToMarketplace':'handleGoToAction'](h,c);},via:'window.mwi'};
   }
-  if(isLiveGame(window.__MWIProfitPanel2_Game)){
+  if(isLiveGame(window.__MWIProfitPanel2_Game,market)){
     var cg=window.__MWIProfitPanel2_Game;
-    return{game:cg,fn:function(h,c){return cg.handleGoToAction(h,c);},via:'cachedGame'};
+    return{game:cg,fn:function(h,c){return cg[market?'handleGoToMarketplace':'handleGoToAction'](h,c);},via:'cachedGame'};
   }
   var propFallback=null;
   var selectors=[
@@ -914,7 +914,7 @@ function findActionRunner(){
   for(var s=0;s<selectors.length;s++){
     var el=null;
     try{el=document.querySelector(selectors[s]);}catch(e){}
-    var r=inspectElement(el);
+    var r=inspectElement(el,market);
     if(r){
       if(r.game){window.__MWIProfitPanel2_Game=r.game;return r;}
       if(!propFallback)propFallback=r;
@@ -924,7 +924,7 @@ function findActionRunner(){
     var pEl=document.querySelector('.MWIProfit2-item');
     var steps=0;
     while(pEl&&steps<18){
-      var rp=inspectElement(pEl);
+      var rp=inspectElement(pEl,market);
       if(rp){
         if(rp.game){window.__MWIProfitPanel2_Game=rp.game;return rp;}
         if(!propFallback)propFallback=rp;
@@ -935,7 +935,7 @@ function findActionRunner(){
   try{
     var divs=document.querySelectorAll('#root div');
     for(var i=0;i<divs.length&&i<60;i++){
-      var rd=inspectElement(divs[i]);
+      var rd=inspectElement(divs[i],market);
       if(rd){
         if(rd.game){window.__MWIProfitPanel2_Game=rd.game;return rd;}
         if(!propFallback)propFallback=rd;
@@ -945,7 +945,7 @@ function findActionRunner(){
   if(!propFallback&&document.body){
     var ch=document.body.children;
     for(var b=0;b<ch.length&&b<10;b++){
-      var rb=inspectElement(ch[b]);
+      var rb=inspectElement(ch[b],market);
       if(rb){
         if(rb.game){window.__MWIProfitPanel2_Game=rb.game;return rb;}
         if(!propFallback)propFallback=rb;
@@ -987,10 +987,10 @@ function collectDiag(){
     return 'diag_err:'+String(e&&e.message||e);
   }
 }
-function goToAction(actionHrid,actionCount){
+function navigateTo(actionHrid,actionCount,market){
   if(!actionHrid)return{ok:false,reason:'empty_hrid',diag:''};
   try{
-    var runner=findActionRunner();
+    var runner=findActionRunner(market);
     if(runner&&typeof runner.fn==='function'){
       runner.fn(actionHrid,actionCount);
       return{ok:true,via:runner.via};
@@ -1004,9 +1004,11 @@ function runFromDataset(){
   var el=document.documentElement;
   if(!el)return false;
   var actionHrid=el.dataset.mwiProfit2Action;
+  var market=el.dataset.mwiProfit2Destination==='market';
   delete el.dataset.mwiProfit2Action;
+  delete el.dataset.mwiProfit2Destination;
   if(!actionHrid)return false;
-  var res=goToAction(actionHrid);
+  var res=navigateTo(actionHrid,market?0:undefined,market);
   el.dataset.mwiProfit2Ack=res.ok?('ok:'+res.via):res.reason;
   el.dataset.mwiProfit2Diag=res.diag||'';
   if(!res.ok){
@@ -1254,9 +1256,10 @@ function exportAssetsToDom(){
   return false;
 }
 window.__MWIProfitPanel2_BridgeV3={
-  version:5,
+  version:6,
   findGame:function(){var r=findActionRunner();return r&&r.game?r.game:null;},
-  goToAction:goToAction,
+  goToAction:function(h,c){return navigateTo(h,c,false);},
+  goToMarketplace:function(h){return navigateTo(h,0,true);},
   runFromDataset:runFromDataset,
   getTranslations:getTranslations,
   exportTranslationsToDom:exportTranslationsToDom,
@@ -1290,6 +1293,15 @@ setTimeout(function(){findActionRunner();extractGameAssets();},3500);
       }
     }
     function goToGameAction(actionHrid) {
+      return navigateInGame(actionHrid, 'action');
+    }
+    function goToGameMarketplace(itemHrid) {
+      return navigateInGame(itemHrid, 'market');
+    }
+    function navigateInGame(actionHrid, destination) {
+      const isMarket = destination === 'market';
+      const bridgeMethod = isMarket ? 'goToMarketplace' : 'goToAction';
+      const gameMethod = isMarket ? 'handleGoToMarketplace' : 'handleGoToAction';
       if (!actionHrid) return false;
       ensurePageBridge();
       let lastVia = '';
@@ -1309,9 +1321,9 @@ setTimeout(function(){findActionRunner();extractGameAssets();},3500);
         }
       } catch (e) {}
       for (const [src, bridge] of bridgeCandidates) {
-        if (typeof bridge?.goToAction === 'function') {
+        if (typeof bridge?.[bridgeMethod] === 'function') {
           try {
-            const res = bridge.goToAction(actionHrid);
+            const res = bridge[bridgeMethod](actionHrid);
             if (res?.ok) return true;
             lastVia = src;
             lastAck = res?.reason || 'bridge_false';
@@ -1347,6 +1359,7 @@ setTimeout(function(){findActionRunner();extractGameAssets();},3500);
         if (targetDoc && EventCtor && typeof targetDoc.dispatchEvent === 'function') {
           try {
             rootEl.dataset.mwiProfit2Action = actionHrid;
+            rootEl.dataset.mwiProfit2Destination = destination;
             rootEl.dataset.mwiProfit2Ack = '';
             rootEl.dataset.mwiProfit2Diag = '';
             targetDoc.dispatchEvent(new EventCtor(PAGE_BRIDGE_EVENT, {
@@ -1356,6 +1369,7 @@ setTimeout(function(){findActionRunner();extractGameAssets();},3500);
             const diag = rootEl.dataset.mwiProfit2Diag || '';
             delete rootEl.dataset.mwiProfit2Ack;
             delete rootEl.dataset.mwiProfit2Action;
+            delete rootEl.dataset.mwiProfit2Destination;
             delete rootEl.dataset.mwiProfit2Diag;
             if (ack === 'ok' || ack.startsWith('ok:')) return true;
             if (ack) {
@@ -1377,6 +1391,7 @@ setTimeout(function(){findActionRunner();extractGameAssets();},3500);
         if (host) {
           try {
             rootEl.dataset.mwiProfit2Action = actionHrid;
+            rootEl.dataset.mwiProfit2Destination = destination;
             rootEl.dataset.mwiProfit2Ack = '';
             rootEl.dataset.mwiProfit2Diag = '';
             const runner = document.createElement('script');
@@ -1387,6 +1402,7 @@ setTimeout(function(){findActionRunner();extractGameAssets();},3500);
             const diag = rootEl.dataset.mwiProfit2Diag || '';
             delete rootEl.dataset.mwiProfit2Ack;
             delete rootEl.dataset.mwiProfit2Action;
+            delete rootEl.dataset.mwiProfit2Destination;
             delete rootEl.dataset.mwiProfit2Diag;
             if (ack === 'ok' || ack.startsWith('ok:')) return true;
             if (ack) {
@@ -1401,15 +1417,15 @@ setTimeout(function(){findActionRunner();extractGameAssets();},3500);
         }
       }
 
-      // 4. 最终回退：直接调用当前作用域/unsafeWindow 获取到的 game.handleGoToAction
+      // 4. 最终回退：调用当前作用域/unsafeWindow 中的游戏原生导航
       try {
         const gameObj = getMwiObj()?.game;
-        if (typeof gameObj?.handleGoToAction === 'function') {
-          gameObj.handleGoToAction(actionHrid);
+        if (typeof gameObj?.[gameMethod] === 'function') {
+          gameObj[gameMethod](actionHrid, isMarket ? 0 : undefined);
           return true;
         }
       } catch (e) {
-        console.error('[MWI Profit Panel] direct handleGoToAction error:', e);
+        console.error('[MWI Profit Panel 2] native navigation error:', e);
       }
       const bridgeVer = rootEl?.dataset?.mwiProfit2BridgeVer || rootEl?.dataset?.mwiProfit2BridgeReady || '0';
       console.warn(`[MWI Profit Panel] 点击跳转未能找到游戏 GamePage 实例 (bridgeVer=${bridgeVer}, via=${lastVia || 'none'}, ack=${lastAck || 'empty'}${lastDiag ? `, diag=${lastDiag}` : ''}):`, actionHrid);
@@ -6632,6 +6648,7 @@ setTimeout(function(){findActionRunner();extractGameAssets();},3500);
     function switchCharacterSettings(characterId, characterName) {
       if (!characterId) return;
       const isDifferent = String(globals.characterId) !== String(characterId);
+      if (isDifferent) cancelProfit2CardClick();
       globals.characterId = characterId;
       if (characterName) {
         globals.characterName = characterName;
@@ -6999,7 +7016,7 @@ setTimeout(function(){findActionRunner();extractGameAssets();},3500);
                         <div class="mt-2 pt-2" style="border-top: 1px dashed rgba(128, 70, 0, 0.3);">
                             <div class="form-check mb-1">
                                 <input class="form-check-input" type="checkbox" id="mwi-profit2-enableClickActionCheck" style="accent-color: #e67e22;">
-                                <label class="form-check-label" for="mwi-profit2-enableClickActionCheck" style="font-size: 0.88em; color: #f1e4d3;">${t('点击图标直接跳转/进行行动', 'Click icon to start action directly')}</label>
+                                <label class="form-check-label" for="mwi-profit2-enableClickActionCheck" style="font-size: 0.88em; color: #f1e4d3;">${t('单击图标跳转行动（双击打开市场）', 'Single click for action (double click for market)')}</label>
                             </div>
                             <div class="form-check mb-1">
                                 <input class="form-check-input" type="checkbox" id="mwi-profit2-enableTaskSpeedCheck" style="accent-color: #e67e22;">
@@ -8456,6 +8473,7 @@ setTimeout(function(){findActionRunner();extractGameAssets();},3500);
 
     // 统一收起收益面板并释放原生面板的 inline display 锁定
     function deactivateProfitPanels() {
+      cancelProfit2CardClick();
       document.querySelectorAll('.mwi-profit2-panel').forEach(panel => {
         panel.classList.add('TabPanel_hidden__26UM3');
         panel.setAttribute('hidden', 'true');
@@ -8468,6 +8486,84 @@ setTimeout(function(){findActionRunner();extractGameAssets();},3500);
         tab.setAttribute('aria-selected', 'false');
       });
     }
+    const PROFIT2_SINGLE_CLICK_DELAY_MS = 500;
+    let pendingProfit2CardClick = null;
+    function cancelProfit2CardClick() {
+      if (pendingProfit2CardClick) clearTimeout(pendingProfit2CardClick.timer);
+      pendingProfit2CardClick = null;
+    }
+    function getProfit2CardData(card) {
+      const profitKey = card.dataset.mwiProfit2Key;
+      if (profitKey) return getProfitResultByKey(profitKey);
+      if (card.dataset.tooltip) {
+        try {
+          return JSON.parse(card.dataset.tooltip);
+        } catch (err) {
+          console.error('Click action parse error:', err);
+        }
+      }
+      return null;
+    }
+    function getProfit2MarketItemHrid(data) {
+      const actionHrid = (data.actionHrid || '').split('#')[0].split('?')[0];
+      const alchemyItem = actionHrid.match(/^\/actions\/alchemy\/(?:coinify|decompose|transmute|unrefine)(\/items\/[^/]+)$/)?.[1];
+      if (alchemyItem) return alchemyItem;
+      if (data.targetItemHrid) return data.targetItemHrid;
+      const action = globals.initClientData_actionDetailMap[actionHrid];
+      if (action?.outputItems?.length) return action.outputItems[0].itemHrid;
+      if (ACTION_ICON_ITEM_OVERRIDES[actionHrid]) return ACTION_ICON_ITEM_OVERRIDES[actionHrid];
+      if (action?.dropTable?.length === 1) return action.dropTable[0].itemHrid;
+      return null;
+    }
+    function openProfit2CardMarket(data) {
+      const itemHrid = getProfit2MarketItemHrid(data);
+      if (!itemHrid || globals.initClientData_itemDetailMap[itemHrid]?.isTradable === false) return;
+      if (goToGameMarketplace(itemHrid)) {
+        const tooltip = getProfit2ElementById('profit-tooltip');
+        if (tooltip) tooltip.style.display = 'none';
+      }
+    }
+    function openProfit2CardAction(data) {
+      const characterId = globals.characterId;
+      try {
+        if (data?.actionHrid) {
+          let cleanHrid = data.actionHrid.split('#')[0].split('?')[0];
+          let targetItemHrid = null;
+          if (cleanHrid.startsWith('/actions/alchemy/')) {
+            targetItemHrid = cleanHrid.replace('/actions/alchemy/coinify', '').replace('/actions/alchemy/decompose', '').replace('/actions/alchemy/transmute', '').replace('/actions/alchemy/unrefine', '');
+            if (cleanHrid.includes('/coinify')) {
+              cleanHrid = '/actions/alchemy/coinify';
+            } else if (cleanHrid.includes('/decompose')) {
+              cleanHrid = '/actions/alchemy/decompose';
+            } else if (cleanHrid.includes('/transmute')) {
+              cleanHrid = '/actions/alchemy/transmute';
+            } else if (cleanHrid.includes('/unrefine')) {
+              cleanHrid = '/actions/alchemy/unrefine';
+            }
+          }
+          const jumped = goToGameAction(cleanHrid);
+          if (jumped) {
+            const tooltipEl = getProfit2ElementById('profit-tooltip');
+            if (tooltipEl) tooltipEl.style.display = 'none';
+          }
+          if (jumped && targetItemHrid) {
+            setTimeout(() => {
+              try {
+                if (globals.characterId !== characterId) return;
+                const itemKey = targetItemHrid.replace('/items/', '');
+                const selector = `.Item_item__2De2O svg use[*|href*="${itemKey}"], [data-item-hrid="${targetItemHrid}"], [data-hrid="${targetItemHrid}"]`;
+                const itemEl = document.querySelector(selector)?.closest('.Item_item__2De2O, button, [role="button"]');
+                if (itemEl && !itemEl.classList.contains('MWIProfit2-item')) {
+                  itemEl.click();
+                }
+              } catch (err) {}
+            }, 100);
+          }
+        }
+      } catch (e) {
+        console.error('Click action error:', e);
+      }
+    }
     function setupClickActions() {
       document.addEventListener('change', e => {
         const input = e.target;
@@ -8479,6 +8575,7 @@ setTimeout(function(){findActionRunner();extractGameAssets();},3500);
       });
       document.addEventListener('click', e => {
         if (!e.target || typeof e.target.closest !== 'function') return;
+        if (!e.target.closest('.MWIProfit2-item')) cancelProfit2CardClick();
         const scrollButton = e.target.closest('[data-mwi-profit2-scroll]');
         if (scrollButton?.closest('.mwi-profit2-content')) {
           const key = scrollButton.dataset.mwiProfit2Scroll;
@@ -8517,56 +8614,38 @@ setTimeout(function(){findActionRunner();extractGameAssets();},3500);
         }
         const itemContainer = e.target.closest('.Item_item__2De2O.MWIProfit2-item');
         if (!itemContainer) return;
-        if (globals.profitSettings?.enableClickAction === false) return;
-        let data = null;
-        const profitKey = itemContainer.dataset.mwiProfit2Key;
-        if (profitKey) {
-          data = getProfitResultByKey(profitKey);
-        } else if (itemContainer.dataset.tooltip) {
-          try {
-            data = JSON.parse(itemContainer.dataset.tooltip);
-          } catch (err) {
-            console.error('Click action parse error:', err);
-          }
-        }
+        const data = getProfit2CardData(itemContainer);
         if (!data) return;
-        try {
-          if (data?.actionHrid) {
-            let cleanHrid = data.actionHrid.split('#')[0].split('?')[0];
-            let targetItemHrid = null;
-            if (cleanHrid.startsWith('/actions/alchemy/')) {
-              targetItemHrid = cleanHrid.replace('/actions/alchemy/coinify', '').replace('/actions/alchemy/decompose', '').replace('/actions/alchemy/transmute', '').replace('/actions/alchemy/unrefine', '');
-              if (cleanHrid.includes('/coinify')) {
-                cleanHrid = '/actions/alchemy/coinify';
-              } else if (cleanHrid.includes('/decompose')) {
-                cleanHrid = '/actions/alchemy/decompose';
-              } else if (cleanHrid.includes('/transmute')) {
-                cleanHrid = '/actions/alchemy/transmute';
-              } else if (cleanHrid.includes('/unrefine')) {
-                cleanHrid = '/actions/alchemy/unrefine';
-              }
-            }
-            const jumped = goToGameAction(cleanHrid);
-            if (jumped) {
-              const tooltipEl = getProfit2ElementById('profit-tooltip');
-              if (tooltipEl) tooltipEl.style.display = 'none';
-            }
-            if (jumped && targetItemHrid) {
-              setTimeout(() => {
-                try {
-                  const itemKey = targetItemHrid.replace('/items/', '');
-                  const selector = `.Item_item__2De2O svg use[*|href*="${itemKey}"], [data-item-hrid="${targetItemHrid}"], [data-hrid="${targetItemHrid}"]`;
-                  const itemEl = document.querySelector(selector)?.closest('.Item_item__2De2O, button, [role="button"]');
-                  if (itemEl && !itemEl.classList.contains('MWIProfit2-item')) {
-                    itemEl.click();
-                  }
-                } catch (err) {}
-              }, 100);
-            }
-          }
-        } catch (e) {
-          console.error('Click action error:', e);
+        const key = itemContainer.dataset.mwiProfit2Key || data.actionHrid;
+        const repeatedCard = pendingProfit2CardClick?.key === key;
+        cancelProfit2CardClick();
+        // Native double clicks are handled by dblclick below. If a refresh
+        // replaced the card between clicks, the stable result key still works.
+        if (e.detail >= 2) return;
+        if (repeatedCard) {
+          openProfit2CardMarket(data);
+          return;
         }
+        const panel = itemContainer.closest('.mwi-profit2-content');
+        const characterId = globals.characterId;
+        pendingProfit2CardClick = {
+          key,
+          timer: setTimeout(() => {
+            pendingProfit2CardClick = null;
+            if (globals.characterId !== characterId || globals.profitSettings?.enableClickAction === false ||
+                !panel?.isConnected || !isProfitPanelVisible(panel)) return;
+            openProfit2CardAction(data);
+          }, PROFIT2_SINGLE_CLICK_DELAY_MS)
+        };
+      });
+      document.addEventListener('dblclick', e => {
+        const card = e.target?.closest?.('.MWIProfit2-item');
+        if (!card) return;
+        cancelProfit2CardClick();
+        e.preventDefault();
+        e.stopPropagation();
+        const data = getProfit2CardData(card);
+        if (data) openProfit2CardMarket(data);
       });
     }
     let debounceRefreshTimer = null;

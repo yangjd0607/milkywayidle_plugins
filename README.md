@@ -44,13 +44,15 @@
 
 ## 收益2：多步冲泡利润
 
-当前版本：**20261226.0.10.106**，基于原版 **20261225.0.11.5**。
+当前版本：**20261226.0.10.107**，基于原版 **20261225.0.11.5**。
 
 **[点击安装 / 订阅自动更新](https://raw.githubusercontent.com/yangjd0607/milkywayidle_plugins/master/outputs/MWI-Profit-Panel-II-brewing.user.js)**
 
 安装 Tampermonkey 后打开上述链接，将“收益2”作为独立脚本安装或更新，保留原版收益插件，停用旧的自定义副本。旧版禁用了自动更新，需手动安装本版一次；之后由脚本管理器按设置检查并下载本仓库的新版本，两边设置独立保存。
 
 - 保留原版利润面板功能，使用独立的“收益2”tab，可与原版“收益”并存。
+- 单击卡片等待约半秒跳到配方；双击取消单击跳转并打开对应物品市场，两步/三步打开最终成品。关闭单击跳转仍保留双击市场；换角色或收起面板取消待跳转。
+- [原版改动清单与已确认功能需求](outputs/MWI-Profit-Panel-II-brewing-定制维护记录.md)记录定制源码入口、需求、撤销方案及后续上游升级流程，每次更新同步维护。
 - 冲泡保留一步，直接在冲泡列表自动列出所有合法两步、三步方案，一起按收益排序；无需逐项手动配置，也无需开启原版“多步生产”分类。只沿“升级自”连接，普通配料按市场价计入成本，不连接茶叶箱等材料合成流程。
 - 普通方案日利文字默认为白色，同一成品中日利最高方案为绿色，并列则均绿；取消勾号，日利保留正常字号、不占额外空间。悬浮可看一步/两步/三步日利对比，无需搜索。颜色随行情、卷轴、任务和装配变化重算；只有一项方案或卷轴数值暂缺时不作最优判断。黄色步数及任务高亮独立显示。旧版默认绿色会自动迁移到白色。
 - 自动冲泡复用最新原版稳态多步计算器，同时保留原版手动多步、自选材料范围和自动最优推荐的可选分组。
@@ -68,6 +70,8 @@
 
 白绿配色尚未游戏内验证：找同一成品的一步/两步/三步，普通项白色，日利最高项（并列则多项）绿色，没有勾号或字号缩小；悬浮比较行与卡片日利一致，黄色步数和利润率正常显示。切换卷轴/任务后应重新判断，无需执行生产。
 
+本次单双击修复只通过语法检查，尚未连接登录后游戏。最小确认：单击约半秒进入配方，返回并快速双击两步/三步卡片应直接打开最终成品市场，不先跳配方；关闭单击跳转后双击仍有效。无需开始生产或提交交易。
+
 原版由 MengLan、Q7 开发，原脚本采用 MIT 许可证。本仓库保留原作者署名及[当前原版基线](outputs/upstream/MWI-Profit-Panel-II-20261225.0.11.5.user.js)及[最初基线](outputs/upstream/MWI-Profit-Panel-II-20261119.0.10.93.user.js)，后续上游更新按[维护规则](AGENTS.md)比对合并，再发布自定义版。
 
 ## 市场最优档与限价提示
@@ -76,7 +80,7 @@
 
 **[点击安装 / 订阅自动更新](https://raw.githubusercontent.com/yangjd0607/milkywayidle_plugins/master/outputs/MWI-Market-Tier-Highlighter.user.js)**
 
-镜像下载：[jsDelivr 镜像](https://cdn.jsdelivr.net/gh/yangjd0607/milkywayidle_plugins@master/outputs/MWI-Market-Tier-Highlighter.user.js) · [Fastly 备用镜像](https://fastly.jsdelivr.net/gh/yangjd0607/milkywayidle_plugins@master/outputs/MWI-Market-Tier-Highlighter.user.js)。CDN 可能有缓存延迟；从镜像安装后，自动更新仍读取脚本内的 GitHub Raw 地址。每次发布会同时提供原地址和两个镜像地址，并核对各自版本。
+镜像下载：[jsDelivr 镜像](https://cdn.jsdelivr.net/gh/yangjd0607/milkywayidle_plugins@master/outputs/MWI-Market-Tier-Highlighter.user.js) · [Fastly 备用镜像](https://fastly.jsdelivr.net/gh/yangjd0607/milkywayidle_plugins@master/outputs/MWI-Market-Tier-Highlighter.user.js)。CDN 可能有缓存延迟；从镜像安装后，自动更新仍读取脚本内的 GitHub Raw 地址。每次发布会同时提供原地址和两个镜像地址，以Git推送成功为完成标准，不检查链接返回版本或声称镜像缓存已同步。
 
 安装 Tampermonkey 后打开上述链接，确认安装或更新同名脚本，再刷新游戏。旧版禁用了自动更新，需要手动安装本版一次；之后按脚本管理器设置检查更新。停用重复副本。
 
