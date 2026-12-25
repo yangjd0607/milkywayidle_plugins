@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MWI 战利品待售队列 - 智能出售
 // @namespace    https://github.com/yangjd0607/milkywayidle_plugins/battle-loot-sale
-// @version      20261221.0.10.16
+// @version      20261226.0.10.17
 // @author       NoTimeee
 // @description  自动获取战斗战利品，按排队比例智能出售；战利品默认全选，库存手动或按分类选择；开箱结果消息提醒。
 // @license      MIT
@@ -63,7 +63,7 @@
   "use strict";
 
   if (launcherId) document.getElementById(launcherId)?.setAttribute("data-started", "true");
-  const VERSION = "20261221.0.10.16";
+  const VERSION = "20261226.0.10.17";
   const INSTANCE_ATTRIBUTE = "data-mwi-battle-loot-smart-sale";
   if (document.documentElement.hasAttribute(INSTANCE_ATTRIBUTE)) return;
   document.documentElement.setAttribute(INSTANCE_ATTRIBUTE, VERSION);
@@ -75,8 +75,7 @@
   const ADD_BUTTON_ID = `${ROOT_ID}-collect`;
   const MARKET_NAV_ID = `${ROOT_ID}-market-nav`;
   const BATCH_PANEL_ID = `${ROOT_ID}-batch-inline`;
-  const COLLAPSED_TOGGLE_SIZE = 36;
-  const EXPANDED_TOGGLE_SIZE = 48;
+  const TOGGLE_SIZE = 24;
   const INVENTORY_TOOLS_CLASS = "mwi-sale-inventory-tools";
   const STORE_PREFIX = "mwi-battle-loot-sale-queue:v1:";
   const ITEM_CONTAINER_SELECTOR = '[class*="Item_itemContainer"]';
@@ -115,12 +114,11 @@
     core: null, connection: null, characterKey: "", cancelRead: null,
     summary: "", createdAt: 0, clearRequested: false,
   };
-  const inventoryTools = { selecting: false, selected: new Map(), host: null, currentKey: "", message: "" };
+  const inventoryTools = { selecting: false, selected: new Map(), host: null, currentKey: "", message: "", result: "" };
   const inventorySelectionPanels = new WeakSet();
   const inventoryTilePositions = new WeakMap();
   const openResultReceipts = [];
   const closedOpenResults = new WeakMap();
-  let toastTimer = 0;
   let coreRoot = null;
   let corePath = null;
   let coreReadSource = "等待游戏状态";
@@ -376,12 +374,19 @@
     return key ? node[key] : null;
   }
 
+  function nativeInventoryPanels() {
+    // Profit tabs reuse the Inventory CSS class, but their injected markup has
+    // no React-owned host fiber. Do not add inventory controls to those clones.
+    return [...document.querySelectorAll('[class*="Inventory_inventory__"]')]
+      .filter((panel) => !!findReactFiber(panel));
+  }
+
   function liveItemSource() {
     return findTradeCore()?.state?.characterItemMap || null;
   }
 
   function inventoryCountsFromCards() {
-    const root = document.querySelector('[class*="Inventory_inventory"] [class*="Inventory_items"]');
+    const root = nativeInventoryPanels().map((panel) => panel.querySelector('[class*="Inventory_items"]')).find(Boolean);
     if (!root) return null;
     const counts = new Map();
     counts.complete = false;
@@ -1010,13 +1015,17 @@
         if (!batch.stopped && index < rows.length - 1) await sleep(2000);
       }
     } finally {
-      batch.phase = "done";
-      state.busy = false;
-      const successes = rows.filter((row) => row.status === "success").length;
-      const skipped = rows.filter((row) => row.status === "skipped").length;
-      batch.summary = `${batch.mode === "listing" ? "批量挂单" : "批量出售"}${batch.stopped ? "已停止" : "结束"}：成功 ${successes} 项，跳过 ${skipped} 项。${state.pendingTrade ? "有一项结果待核对，已禁止继续提交；请检查我的挂单/成交记录。" : "未处理的项目仍保留在待售队列。"}`;
-      try { flushDeferredLoot(); } catch (error) { state.collectionError = `新掉落保存失败：${error.message}`; }
-      render();
+      if (batch.source === "inventory") {
+        finishInventoryOperation("出售仓库", rows);
+      } else {
+        batch.phase = "done";
+        state.busy = false;
+        const successes = rows.filter((row) => row.status === "success").length;
+        const skipped = rows.filter((row) => row.status === "skipped").length;
+        batch.summary = `${batch.mode === "listing" ? "批量挂单" : "批量出售"}${batch.stopped ? "已停止" : "结束"}：成功 ${successes} 项，跳过 ${skipped} 项。${state.pendingTrade ? "有一项结果待核对，已禁止继续提交；请检查我的挂单/成交记录。" : "未处理的项目仍保留在待售队列。"}`;
+        try { flushDeferredLoot(); } catch (error) { state.collectionError = `新掉落保存失败：${error.message}`; }
+        render();
+      }
     }
   }
 
@@ -1110,7 +1119,7 @@
       state.busy = false;
       Object.assign(batch, { phase: "idle", source: "queue", mode: "listing", rows: [], summary: "" });
       render();
-      showToast(error.message, true);
+      setInventoryMessage(error.message);
       return;
     }
     render();
@@ -1220,8 +1229,6 @@
           row.status = result.status;
           row.reason = result.reason;
           if (result.status !== "success") { batch.stopped = true; break; }
-          row.gainedItems = result.gainedItems;
-          row.grantedBuffs = result.grantedBuffs;
           completeTradeRow(row);
         } catch (error) {
           row.status = state.pendingTrade ? "uncertain" : "skipped";
@@ -1233,13 +1240,7 @@
         if (!batch.stopped) await sleep(500);
       }
     } finally {
-      state.busy = false;
-      const message = openCompletionMessage(rows);
-      const warning = batch.stopped || rows.some((row) => row.status !== "success");
-      Object.assign(batch, { phase: "idle", source: "queue", mode: "listing", rows: [], summary: "", stopped: false });
-      try { flushDeferredLoot(); } catch (error) { state.collectionError = error.message; }
-      render();
-      showToast(message, warning);
+      finishInventoryOperation("开箱", rows);
     }
   }
 
@@ -1259,7 +1260,7 @@
         && Number(opened.enhancementLevel || 0) === 0 && Number(opened.count) === entry.quantity));
     if (!receipt) return;
     receipt.nativeData = nativeData;
-    for (const panel of document.querySelectorAll('[class*="Inventory_inventory__"]')) {
+    for (const panel of nativeInventoryPanels()) {
       try {
         for (let fiber = findReactFiber(panel), depth = 0; fiber && depth < 64; fiber = fiber.return, depth += 1) {
           const host = fiber.stateNode;
@@ -1276,55 +1277,16 @@
     }
   }
 
-  function openCompletionMessage(rows) {
-    const successes = rows.filter((row) => row.status === "success");
-    const total = successes.reduce((sum, row) => sum + BigInt(row.quantity), 0n);
-    const rewards = new Map();
-    let buffs = 0;
-    for (const row of successes) {
-      for (const item of Array.isArray(row.gainedItems) ? row.gainedItems : []) {
-        if (!item?.itemHrid || !Number.isSafeInteger(Number(item.count)) || Number(item.count) <= 0) continue;
-        const key = itemKey(item), previous = rewards.get(key);
-        rewards.set(key, { ...item, count: (previous?.count || 0n) + BigInt(item.count) });
-      }
-      buffs += row.grantedBuffs?.length || 0;
-    }
-    const lines = [`开箱${batch.stopped ? "已停止" : "完成"}：成功 ${successes.length} 类，共 ${total.toLocaleString("zh-CN")} 个。`];
-    const core = batch.core;
-    if (rewards.size) lines.push("获得：" + [...rewards.values()].map((item) => {
-      const key = `itemNames.${item.itemHrid}`;
-      let translated;
-      try { translated = core?.props?.t?.(key); } catch (_) { /* Use item definitions below. */ }
-      const name = translated && translated !== key ? translated : getItemDetailMap()?.[item.itemHrid]?.name || item.itemHrid;
-      return `${name}${item.enhancementLevel > 0 ? ` +${item.enhancementLevel}` : ""} × ${item.count.toLocaleString("zh-CN")}`;
-    }).join("、"));
-    if (buffs) lines.push(`获得增益 ${buffs} 项。`);
-    const failed = rows.filter((row) => row.status === "skipped" || row.status === "uncertain");
-    if (failed.length) lines.push(failed.map((row) => `${row.name}：${row.reason}`).join("；"));
-    if (state.pendingTrade) lines.push("有一项结果待核对，已保留保护，不会自动重试。请检查箱子和钥匙库存。");
-    return lines.join("\n");
-  }
-
-  function showToast(message, warning = false) {
-    const id = `${ROOT_ID}-toast`;
-    document.getElementById(id)?.remove();
-    clearTimeout(toastTimer);
-    const toast = document.createElement("div");
-    toast.id = id;
-    toast.setAttribute("role", warning ? "alert" : "status");
-    toast.style.cssText = `position:fixed;right:12px;bottom:max(12px,env(safe-area-inset-bottom));z-index:2147483647;box-sizing:border-box;width:min(360px,calc(100vw - 24px));padding:10px 32px 10px 12px;border:1px solid ${warning ? "#d5a369" : "#6aa98a"};border-radius:8px;background:#17243f;color:#eef2ff;font:12px/1.5 system-ui,-apple-system,sans-serif;box-shadow:0 5px 20px #0006;white-space:pre-wrap`;
-    const content = document.createElement("div");
-    content.style.cssText = "max-height:30vh;overflow:auto;overflow-wrap:anywhere";
-    content.textContent = message;
-    const close = document.createElement("button");
-    close.type = "button";
-    close.setAttribute("aria-label", "关闭开箱消息");
-    close.textContent = "×";
-    close.style.cssText = "position:absolute;right:3px;top:3px;width:26px;height:26px;border:0;border-radius:4px;background:transparent;color:#fff;font-size:20px;cursor:pointer";
-    close.addEventListener("click", () => { clearTimeout(toastTimer); toast.remove(); });
-    toast.append(content, close);
-    document.body.appendChild(toast);
-    toastTimer = setTimeout(() => toast.remove(), warning ? 15000 : 10000);
+  function finishInventoryOperation(label, rows) {
+    const successes = rows.filter((row) => row.status === "success").length;
+    // Every selected entry without confirmed success counts as unsuccessful,
+    // including skipped/uncertain entries and entries left after stopping.
+    inventoryTools.result = `${label}：成功 ${successes} 项，失败 ${rows.length - successes} 项。`;
+    inventoryTools.message = "";
+    state.busy = false;
+    Object.assign(batch, { phase: "idle", source: "queue", mode: "listing", rows: [], summary: "", stopped: false });
+    try { flushDeferredLoot(); } catch (error) { state.collectionError = error.message; }
+    render();
   }
 
   function rememberMarketQuote(item, quote) {
@@ -2113,6 +2075,7 @@
     if (!items.length) { setInventoryMessage("先点“批量选择”，再勾选物品或使用标题后的分类全选框。"); return; }
     if (batch.phase !== "idle") closeBatch();
     inventoryTools.message = "";
+    inventoryTools.result = "";
     inventoryTools.currentKey = itemKey(items[0]);
     if (mode === "open") prepareOpenBatch(items); else prepareBatch("listing", items);
   }
@@ -2136,8 +2099,8 @@
   }
 
   function renderInventoryOperation() {
-    const hosts = [...document.querySelectorAll(`.${INVENTORY_TOOLS_CLASS}`)];
-    if (!inventoryTools.host?.isConnected) inventoryTools.host = hosts.find(visible) || hosts[0] || null;
+    const hosts = nativeInventoryPanels().flatMap((panel) => [...panel.children].filter((child) => child.classList.contains(INVENTORY_TOOLS_CLASS)));
+    if (!hosts.includes(inventoryTools.host)) inventoryTools.host = hosts.find(visible) || hosts[0] || null;
     for (const host of hosts) {
       const panel = host.querySelector("[data-inventory-operation]");
       const active = batch.source === "inventory" && batch.phase !== "idle" && host === inventoryTools.host;
@@ -2196,7 +2159,11 @@
     for (const [key, item] of inventoryTools.selected) {
       if (!hasVisibleStock(item, counts)) inventoryTools.selected.delete(key);
     }
-    for (const panel of document.querySelectorAll('[class*="Inventory_inventory__"]')) {
+    const panels = nativeInventoryPanels();
+    for (const host of document.querySelectorAll(`.${INVENTORY_TOOLS_CLASS}`)) {
+      if (!panels.includes(host.parentElement)) host.remove();
+    }
+    for (const panel of panels) {
       bindInventorySelection(panel);
       let host = [...panel.children].find((child) => child.classList.contains(INVENTORY_TOOLS_CLASS));
       if (!host) {
@@ -2244,7 +2211,7 @@
             : !core.state.characterItemMarkDict ? "锁定资料尚未读取，请稍候。"
               : "当前没有可选的普通物品；货币、强化、锁定或保留物品不参与。"
         : "";
-      const message = [inventoryTools.message, readiness, pending ? `${pending.name} 的${pending.mode === "open" ? "开箱" : "出售"}结果待核对，请到战后处理面板解除保护。` : ""].filter(Boolean).join(" ");
+      const message = [inventoryTools.message || inventoryTools.result, inventoryTools.result ? "" : readiness, pending ? "有结果待核对，请到战后处理面板核对后解除保护。" : ""].filter(Boolean).join(" ");
       const messageNode = host.querySelector("[data-inventory-message]");
       if (messageNode.textContent !== message) messageNode.textContent = message;
       messageNode.style.cssText = message ? "display:block;margin:4px 0;color:#e8ca8f;font-size:11px;overflow-wrap:anywhere" : "display:none";
@@ -2300,10 +2267,10 @@
     const nonce = document.querySelector("script[nonce],style[nonce]")?.nonce;
     if (nonce) style.nonce = nonce;
     style.textContent = `
-      #${ROOT_ID}{position:fixed;z-index:2147483646;width:36px;height:36px;color:#eef4ff;font:13px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;pointer-events:none}
-      #${ROOT_ID} .mwi-sale-toggle{position:relative;box-sizing:border-box;display:grid;place-items:center;width:36px;height:36px;padding:4px;border:1px solid #9abaff;border-radius:10px;background:rgba(36,58,112,.96);color:#fff;box-shadow:0 5px 18px rgba(0,0,0,.4);cursor:grab;touch-action:none;user-select:none;pointer-events:auto}
+      #${ROOT_ID}{position:fixed;z-index:2147483646;width:${TOGGLE_SIZE}px;height:${TOGGLE_SIZE}px;color:#eef4ff;font:13px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;pointer-events:none}
+      #${ROOT_ID} .mwi-sale-toggle{position:relative;box-sizing:border-box;display:grid;place-items:center;width:${TOGGLE_SIZE}px;height:${TOGGLE_SIZE}px;min-width:${TOGGLE_SIZE}px;min-height:${TOGGLE_SIZE}px;max-width:${TOGGLE_SIZE}px;max-height:${TOGGLE_SIZE}px;padding:2px;border:1px solid #9abaff;border-radius:6px;background:rgba(36,58,112,.96);color:#fff;box-shadow:0 5px 18px rgba(0,0,0,.4);cursor:grab;touch-action:none;user-select:none;pointer-events:auto}
       #${ROOT_ID} .mwi-sale-toggle:active{cursor:grabbing}
-      #${ROOT_ID} .mwi-sale-toggle[data-open="true"]{width:48px;height:48px;padding:5px;border-radius:14px;border-color:#ffd98a}
+      #${ROOT_ID} .mwi-sale-toggle[data-open="true"]{border-color:#ffd98a}
       #${ROOT_ID} .mwi-sale-badge{position:absolute;top:-4px;right:-4px;min-width:14px;padding:0 3px;border-radius:9px;background:#d14f66;color:white;font-size:10px;line-height:14px;text-align:center}
       #${ROOT_ID} .mwi-sale-card{position:fixed;box-sizing:border-box;width:min(400px,calc(100vw - 16px));max-height:70vh;overflow:auto;background:rgba(22,29,55,.97);border:1px solid rgba(126,158,255,.65);border-radius:10px;box-shadow:0 8px 28px rgba(0,0,0,.4);padding:10px;pointer-events:auto;backdrop-filter:blur(5px)}
       #${ROOT_ID} .mwi-sale-title{display:flex;justify-content:space-between;align-items:center;font-weight:700;margin-bottom:6px}
@@ -2330,7 +2297,7 @@
       #${ROOT_ID} .mwi-sale-current-name{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
       #${ROOT_ID} .mwi-sale-current-detail small{color:#d8e1f8;font-size:11px;white-space:nowrap}
       #${ROOT_ID} .mwi-sale-icon,#${ROOT_ID} .mwi-sale-bubble-icon{display:grid;place-items:center;width:24px;height:24px;flex:none}
-      #${ROOT_ID} .mwi-sale-bubble-icon{width:24px;height:24px;font-size:18px}
+      #${ROOT_ID} .mwi-sale-bubble-icon{width:18px;height:18px;font-size:16px}
       #${ROOT_ID} .mwi-sale-icon svg,#${ROOT_ID} .mwi-sale-bubble-icon svg{width:100%;height:100%}
       #${ROOT_ID} .mwi-sale-icon-fallback{color:#e5d5a4;font-size:24px}
       #${ROOT_ID} .mwi-sale-items{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:5px;max-height:154px;overflow-y:auto;margin:6px 0 10px;padding:2px}
@@ -2470,7 +2437,7 @@
     const x = viewport?.offsetLeft || 0, y = viewport?.offsetTop || 0;
     const viewWidth = viewport?.width || window.innerWidth;
     const viewHeight = viewport?.height || window.innerHeight;
-    const toggleSize = state.expanded ? EXPANDED_TOGGLE_SIZE : COLLAPSED_TOGGLE_SIZE;
+    const toggleSize = TOGGLE_SIZE;
     root.style.width = `${toggleSize}px`;
     root.style.height = `${toggleSize}px`;
     state.position.x = Math.max(x + 8, Math.min(x + viewWidth - toggleSize - 8, state.position.x));
@@ -3001,6 +2968,7 @@
         inventoryTools.selecting = false;
         inventoryTools.message = "";
         inventoryTools.currentKey = "";
+        inventoryTools.result = "";
         loadState();
         render();
       }
