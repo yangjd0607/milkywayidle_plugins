@@ -2,7 +2,7 @@
 // @name           MWI Profit Panel II - 收益2（多步冲泡）
 // @name:en        MWI Profit Panel II - Profit 2 (Multi-step Brewing)
 // @namespace      http://tampermonkey.net/mwi-profit-panel-2
-// @version        20261202.0.10.103
+// @version        20261226.0.10.104
 // @description    milkywayidle游戏利润插件，在右面板添加了根据当前市场数据计算出来的收益详情，掉落记录展示了掉落详情
 // @description:en The milkywayidle game profit plugin adds profit details calculated based on current market data to the right panel, and the drop log displays drop details.
 // @author       MengLan、Q7
@@ -18,6 +18,7 @@
 // @grant        GM_getValue
 // @grant        GM_deleteValue
 // @grant        GM_registerMenuCommand
+// @grant        unsafeWindow
 // @connect      milkywayidle.com
 // @connect      milkywayidlecn.com
 // @connect      q7.nainai.eu.org
@@ -30,9 +31,8 @@
 (function () {
     'use strict';
 
-    // All script-owned IDs have a private prefix; game IDs remain untouched.
     function getProfit2ElementById(id) {
-      return document.getElementById(`mwi-profit2-${id}`);
+      return document.getElementById(id.startsWith('mwi-profit2-') ? id : `mwi-profit2-${id}`);
     }
 
     // 左下角步数恢复最初的亮黄色，保留无文字阴影。
@@ -91,11 +91,19 @@
           initClientData_actionDetailMap: {},
           initClientData_openableLootDropMap: {},
           initClientData_personalBuffTypeDetailMap: {},
+          initClientData_talismanModifierDetailMap: {},
+          initClientData_talismanTypeDetailMap: {},
+          initClientData_talismanInfo: {},
           levelExperienceTable: null,
+          enhancementLevelTotalBonusMultiplierTable: null,
           initCharacterData_characterSkills: [],
           initCharacterData_actionTypeDrinkSlotsMap: {},
           initCharacterData_characterHouseRoomMap: {},
           initCharacterData_characterItems: [],
+          initCharacterData_characterTalismanMap: new Map(),
+          initCharacterData_talismanSlots: 0,
+          initCharacterData_talismanPower: 0,
+          initCharacterData_equipmentTaskActionBuffs: [],
           initCharacterData_noncombatStats: {},
           initCharacterData_communityActionTypeBuffsMap: {},
           initCharacterData_consumableActionTypeBuffsMap: {},
@@ -172,1788 +180,6 @@
     }
     var globals = new GlobalState();
 
-    var zhTranslation = {
-      "itemNames": {
-        "/items/coin": "金币",
-        "/items/task_token": "任务代币",
-        "/items/labyrinth_token": "迷宫代币",
-        "/items/chimerical_token": "奇幻代币",
-        "/items/sinister_token": "阴森代币",
-        "/items/enchanted_token": "秘法代币",
-        "/items/pirate_token": "海盗代币",
-        "/items/cowbell": "牛铃",
-        "/items/bag_of_10_cowbells": "牛铃袋 (10个)",
-        "/items/purples_gift": "小紫牛的礼物",
-        "/items/small_meteorite_cache": "小陨石舱",
-        "/items/medium_meteorite_cache": "中陨石舱",
-        "/items/large_meteorite_cache": "大陨石舱",
-        "/items/small_artisans_crate": "小工匠匣",
-        "/items/medium_artisans_crate": "中工匠匣",
-        "/items/large_artisans_crate": "大工匠匣",
-        "/items/small_treasure_chest": "小宝箱",
-        "/items/medium_treasure_chest": "中宝箱",
-        "/items/large_treasure_chest": "大宝箱",
-        "/items/chimerical_chest": "奇幻宝箱",
-        "/items/chimerical_refinement_chest": "奇幻精炼宝箱",
-        "/items/sinister_chest": "阴森宝箱",
-        "/items/sinister_refinement_chest": "阴森精炼宝箱",
-        "/items/enchanted_chest": "秘法宝箱",
-        "/items/enchanted_refinement_chest": "秘法精炼宝箱",
-        "/items/pirate_chest": "海盗宝箱",
-        "/items/pirate_refinement_chest": "海盗精炼宝箱",
-        "/items/purdoras_box_skilling": "紫多拉之盒（生活）",
-        "/items/purdoras_box_combat": "紫多拉之盒（战斗）",
-        "/items/labyrinth_refinement_chest": "迷宫精炼宝箱",
-        "/items/seal_of_gathering": "采集卷轴",
-        "/items/seal_of_gourmet": "美食卷轴",
-        "/items/seal_of_processing": "加工卷轴",
-        "/items/seal_of_efficiency": "效率卷轴",
-        "/items/seal_of_action_speed": "行动速度卷轴",
-        "/items/seal_of_combat_drop": "战斗掉落卷轴",
-        "/items/seal_of_attack_speed": "攻击速度卷轴",
-        "/items/seal_of_cast_speed": "施法速度卷轴",
-        "/items/seal_of_damage": "伤害卷轴",
-        "/items/seal_of_critical_rate": "暴击率卷轴",
-        "/items/seal_of_wisdom": "经验卷轴",
-        "/items/seal_of_rare_find": "稀有发现卷轴",
-        "/items/blue_key_fragment": "蓝色钥匙碎片",
-        "/items/green_key_fragment": "绿色钥匙碎片",
-        "/items/purple_key_fragment": "紫色钥匙碎片",
-        "/items/white_key_fragment": "白色钥匙碎片",
-        "/items/orange_key_fragment": "橙色钥匙碎片",
-        "/items/brown_key_fragment": "棕色钥匙碎片",
-        "/items/stone_key_fragment": "石头钥匙碎片",
-        "/items/dark_key_fragment": "黑暗钥匙碎片",
-        "/items/burning_key_fragment": "燃烧钥匙碎片",
-        "/items/chimerical_entry_key": "奇幻钥匙",
-        "/items/chimerical_chest_key": "奇幻宝箱钥匙",
-        "/items/sinister_entry_key": "阴森钥匙",
-        "/items/sinister_chest_key": "阴森宝箱钥匙",
-        "/items/enchanted_entry_key": "秘法钥匙",
-        "/items/enchanted_chest_key": "秘法宝箱钥匙",
-        "/items/pirate_entry_key": "海盗钥匙",
-        "/items/pirate_chest_key": "海盗宝箱钥匙",
-        "/items/donut": "甜甜圈",
-        "/items/blueberry_donut": "蓝莓甜甜圈",
-        "/items/blackberry_donut": "黑莓甜甜圈",
-        "/items/strawberry_donut": "草莓甜甜圈",
-        "/items/mooberry_donut": "哞莓甜甜圈",
-        "/items/marsberry_donut": "火星莓甜甜圈",
-        "/items/spaceberry_donut": "太空莓甜甜圈",
-        "/items/cupcake": "纸杯蛋糕",
-        "/items/blueberry_cake": "蓝莓蛋糕",
-        "/items/blackberry_cake": "黑莓蛋糕",
-        "/items/strawberry_cake": "草莓蛋糕",
-        "/items/mooberry_cake": "哞莓蛋糕",
-        "/items/marsberry_cake": "火星莓蛋糕",
-        "/items/spaceberry_cake": "太空莓蛋糕",
-        "/items/gummy": "软糖",
-        "/items/apple_gummy": "苹果软糖",
-        "/items/orange_gummy": "橙子软糖",
-        "/items/plum_gummy": "李子软糖",
-        "/items/peach_gummy": "桃子软糖",
-        "/items/dragon_fruit_gummy": "火龙果软糖",
-        "/items/star_fruit_gummy": "杨桃软糖",
-        "/items/yogurt": "酸奶",
-        "/items/apple_yogurt": "苹果酸奶",
-        "/items/orange_yogurt": "橙子酸奶",
-        "/items/plum_yogurt": "李子酸奶",
-        "/items/peach_yogurt": "桃子酸奶",
-        "/items/dragon_fruit_yogurt": "火龙果酸奶",
-        "/items/star_fruit_yogurt": "杨桃酸奶",
-        "/items/milking_tea": "挤奶茶",
-        "/items/foraging_tea": "采摘茶",
-        "/items/woodcutting_tea": "伐木茶",
-        "/items/cooking_tea": "烹饪茶",
-        "/items/brewing_tea": "冲泡茶",
-        "/items/alchemy_tea": "炼金茶",
-        "/items/enhancing_tea": "强化茶",
-        "/items/cheesesmithing_tea": "奶酪锻造茶",
-        "/items/crafting_tea": "制作茶",
-        "/items/tailoring_tea": "缝纫茶",
-        "/items/super_milking_tea": "超级挤奶茶",
-        "/items/super_foraging_tea": "超级采摘茶",
-        "/items/super_woodcutting_tea": "超级伐木茶",
-        "/items/super_cooking_tea": "超级烹饪茶",
-        "/items/super_brewing_tea": "超级冲泡茶",
-        "/items/super_alchemy_tea": "超级炼金茶",
-        "/items/super_enhancing_tea": "超级强化茶",
-        "/items/super_cheesesmithing_tea": "超级奶酪锻造茶",
-        "/items/super_crafting_tea": "超级制作茶",
-        "/items/super_tailoring_tea": "超级缝纫茶",
-        "/items/ultra_milking_tea": "究极挤奶茶",
-        "/items/ultra_foraging_tea": "究极采摘茶",
-        "/items/ultra_woodcutting_tea": "究极伐木茶",
-        "/items/ultra_cooking_tea": "究极烹饪茶",
-        "/items/ultra_brewing_tea": "究极冲泡茶",
-        "/items/ultra_alchemy_tea": "究极炼金茶",
-        "/items/ultra_enhancing_tea": "究极强化茶",
-        "/items/ultra_cheesesmithing_tea": "究极奶酪锻造茶",
-        "/items/ultra_crafting_tea": "究极制作茶",
-        "/items/ultra_tailoring_tea": "究极缝纫茶",
-        "/items/gathering_tea": "采集茶",
-        "/items/gourmet_tea": "美食茶",
-        "/items/wisdom_tea": "经验茶",
-        "/items/processing_tea": "加工茶",
-        "/items/efficiency_tea": "效率茶",
-        "/items/artisan_tea": "工匠茶",
-        "/items/catalytic_tea": "催化茶",
-        "/items/blessed_tea": "福气茶",
-        "/items/stamina_coffee": "耐力咖啡",
-        "/items/intelligence_coffee": "智力咖啡",
-        "/items/defense_coffee": "防御咖啡",
-        "/items/attack_coffee": "攻击咖啡",
-        "/items/melee_coffee": "近战咖啡",
-        "/items/ranged_coffee": "远程咖啡",
-        "/items/magic_coffee": "魔法咖啡",
-        "/items/super_stamina_coffee": "超级耐力咖啡",
-        "/items/super_intelligence_coffee": "超级智力咖啡",
-        "/items/super_defense_coffee": "超级防御咖啡",
-        "/items/super_attack_coffee": "超级攻击咖啡",
-        "/items/super_melee_coffee": "超级近战咖啡",
-        "/items/super_ranged_coffee": "超级远程咖啡",
-        "/items/super_magic_coffee": "超级魔法咖啡",
-        "/items/ultra_stamina_coffee": "究极耐力咖啡",
-        "/items/ultra_intelligence_coffee": "究极智力咖啡",
-        "/items/ultra_defense_coffee": "究极防御咖啡",
-        "/items/ultra_attack_coffee": "究极攻击咖啡",
-        "/items/ultra_melee_coffee": "究极近战咖啡",
-        "/items/ultra_ranged_coffee": "究极远程咖啡",
-        "/items/ultra_magic_coffee": "究极魔法咖啡",
-        "/items/wisdom_coffee": "经验咖啡",
-        "/items/lucky_coffee": "幸运咖啡",
-        "/items/swiftness_coffee": "迅捷咖啡",
-        "/items/channeling_coffee": "吟唱咖啡",
-        "/items/critical_coffee": "暴击咖啡",
-        "/items/poke": "破胆之刺",
-        "/items/impale": "透骨之刺",
-        "/items/puncture": "破甲之刺",
-        "/items/penetrating_strike": "贯心之刺",
-        "/items/scratch": "爪影斩",
-        "/items/cleave": "分裂斩",
-        "/items/maim": "血刃斩",
-        "/items/crippling_slash": "致残斩",
-        "/items/smack": "重碾",
-        "/items/sweep": "重扫",
-        "/items/stunning_blow": "重锤",
-        "/items/fracturing_impact": "碎裂冲击",
-        "/items/shield_bash": "盾击",
-        "/items/quick_shot": "快速射击",
-        "/items/aqua_arrow": "流水箭",
-        "/items/flame_arrow": "烈焰箭",
-        "/items/rain_of_arrows": "箭雨",
-        "/items/silencing_shot": "沉默之箭",
-        "/items/steady_shot": "稳定射击",
-        "/items/pestilent_shot": "疫病射击",
-        "/items/penetrating_shot": "贯穿射击",
-        "/items/water_strike": "流水冲击",
-        "/items/ice_spear": "冰枪术",
-        "/items/frost_surge": "冰霜爆裂",
-        "/items/mana_spring": "法力喷泉",
-        "/items/entangle": "缠绕",
-        "/items/toxic_pollen": "剧毒粉尘",
-        "/items/natures_veil": "自然菌幕",
-        "/items/life_drain": "生命吸取",
-        "/items/fireball": "火球",
-        "/items/flame_blast": "熔岩爆裂",
-        "/items/firestorm": "火焰风暴",
-        "/items/smoke_burst": "烟爆灭影",
-        "/items/minor_heal": "初级自愈术",
-        "/items/heal": "自愈术",
-        "/items/quick_aid": "快速治疗术",
-        "/items/rejuvenate": "群体治疗术",
-        "/items/taunt": "嘲讽",
-        "/items/provoke": "挑衅",
-        "/items/toughness": "坚韧",
-        "/items/elusiveness": "闪避",
-        "/items/precision": "精确",
-        "/items/berserk": "狂暴",
-        "/items/elemental_affinity": "元素增幅",
-        "/items/frenzy": "狂速",
-        "/items/spike_shell": "尖刺防护",
-        "/items/retribution": "惩戒",
-        "/items/vampirism": "吸血",
-        "/items/revive": "复活",
-        "/items/insanity": "疯狂",
-        "/items/invincible": "无敌",
-        "/items/speed_aura": "速度光环",
-        "/items/guardian_aura": "守护光环",
-        "/items/fierce_aura": "物理光环",
-        "/items/critical_aura": "暴击光环",
-        "/items/mystic_aura": "元素光环",
-        "/items/gobo_stabber": "哥布林长剑",
-        "/items/gobo_slasher": "哥布林关刀",
-        "/items/gobo_smasher": "哥布林狼牙棒",
-        "/items/spiked_bulwark": "尖刺重盾",
-        "/items/werewolf_slasher": "狼人关刀",
-        "/items/griffin_bulwark": "狮鹫重盾",
-        "/items/griffin_bulwark_refined": "狮鹫重盾 ★",
-        "/items/gobo_shooter": "哥布林弹弓",
-        "/items/vampiric_bow": "吸血弓",
-        "/items/cursed_bow": "咒怨之弓",
-        "/items/cursed_bow_refined": "咒怨之弓 ★",
-        "/items/gobo_boomstick": "哥布林火棍",
-        "/items/cheese_bulwark": "奶酪重盾",
-        "/items/verdant_bulwark": "翠绿重盾",
-        "/items/azure_bulwark": "蔚蓝重盾",
-        "/items/burble_bulwark": "深紫重盾",
-        "/items/crimson_bulwark": "绛红重盾",
-        "/items/rainbow_bulwark": "彩虹重盾",
-        "/items/holy_bulwark": "神圣重盾",
-        "/items/wooden_bow": "木弓",
-        "/items/birch_bow": "桦木弓",
-        "/items/cedar_bow": "雪松弓",
-        "/items/purpleheart_bow": "紫心弓",
-        "/items/ginkgo_bow": "银杏弓",
-        "/items/redwood_bow": "红杉弓",
-        "/items/arcane_bow": "神秘弓",
-        "/items/stalactite_spear": "石钟长枪",
-        "/items/granite_bludgeon": "花岗岩大棒",
-        "/items/furious_spear": "狂怒长枪",
-        "/items/furious_spear_refined": "狂怒长枪 ★",
-        "/items/regal_sword": "君王之剑",
-        "/items/regal_sword_refined": "君王之剑 ★",
-        "/items/chaotic_flail": "混沌连枷",
-        "/items/chaotic_flail_refined": "混沌连枷 ★",
-        "/items/soul_hunter_crossbow": "灵魂猎手弩",
-        "/items/sundering_crossbow": "裂空之弩",
-        "/items/sundering_crossbow_refined": "裂空之弩 ★",
-        "/items/frost_staff": "冰霜法杖",
-        "/items/infernal_battlestaff": "炼狱法杖",
-        "/items/jackalope_staff": "鹿角兔之杖",
-        "/items/rippling_trident": "涟漪三叉戟",
-        "/items/rippling_trident_refined": "涟漪三叉戟 ★",
-        "/items/blooming_trident": "绽放三叉戟",
-        "/items/blooming_trident_refined": "绽放三叉戟 ★",
-        "/items/blazing_trident": "炽焰三叉戟",
-        "/items/blazing_trident_refined": "炽焰三叉戟 ★",
-        "/items/cheese_sword": "奶酪剑",
-        "/items/verdant_sword": "翠绿剑",
-        "/items/azure_sword": "蔚蓝剑",
-        "/items/burble_sword": "深紫剑",
-        "/items/crimson_sword": "绛红剑",
-        "/items/rainbow_sword": "彩虹剑",
-        "/items/holy_sword": "神圣剑",
-        "/items/cheese_spear": "奶酪长枪",
-        "/items/verdant_spear": "翠绿长枪",
-        "/items/azure_spear": "蔚蓝长枪",
-        "/items/burble_spear": "深紫长枪",
-        "/items/crimson_spear": "绛红长枪",
-        "/items/rainbow_spear": "彩虹长枪",
-        "/items/holy_spear": "神圣长枪",
-        "/items/cheese_mace": "奶酪钉头锤",
-        "/items/verdant_mace": "翠绿钉头锤",
-        "/items/azure_mace": "蔚蓝钉头锤",
-        "/items/burble_mace": "深紫钉头锤",
-        "/items/crimson_mace": "绛红钉头锤",
-        "/items/rainbow_mace": "彩虹钉头锤",
-        "/items/holy_mace": "神圣钉头锤",
-        "/items/wooden_crossbow": "木弩",
-        "/items/birch_crossbow": "桦木弩",
-        "/items/cedar_crossbow": "雪松弩",
-        "/items/purpleheart_crossbow": "紫心弩",
-        "/items/ginkgo_crossbow": "银杏弩",
-        "/items/redwood_crossbow": "红杉弩",
-        "/items/arcane_crossbow": "神秘弩",
-        "/items/wooden_water_staff": "木制水法杖",
-        "/items/birch_water_staff": "桦木水法杖",
-        "/items/cedar_water_staff": "雪松水法杖",
-        "/items/purpleheart_water_staff": "紫心水法杖",
-        "/items/ginkgo_water_staff": "银杏水法杖",
-        "/items/redwood_water_staff": "红杉水法杖",
-        "/items/arcane_water_staff": "神秘水法杖",
-        "/items/wooden_nature_staff": "木制自然法杖",
-        "/items/birch_nature_staff": "桦木自然法杖",
-        "/items/cedar_nature_staff": "雪松自然法杖",
-        "/items/purpleheart_nature_staff": "紫心自然法杖",
-        "/items/ginkgo_nature_staff": "银杏自然法杖",
-        "/items/redwood_nature_staff": "红杉自然法杖",
-        "/items/arcane_nature_staff": "神秘自然法杖",
-        "/items/wooden_fire_staff": "木制火法杖",
-        "/items/birch_fire_staff": "桦木火法杖",
-        "/items/cedar_fire_staff": "雪松火法杖",
-        "/items/purpleheart_fire_staff": "紫心火法杖",
-        "/items/ginkgo_fire_staff": "银杏火法杖",
-        "/items/redwood_fire_staff": "红杉火法杖",
-        "/items/arcane_fire_staff": "神秘火法杖",
-        "/items/eye_watch": "掌上监工",
-        "/items/snake_fang_dirk": "蛇牙短剑",
-        "/items/vision_shield": "视觉盾",
-        "/items/gobo_defender": "哥布林防御者",
-        "/items/vampire_fang_dirk": "吸血鬼短剑",
-        "/items/knights_aegis": "骑士盾",
-        "/items/knights_aegis_refined": "骑士盾 ★",
-        "/items/treant_shield": "树人盾",
-        "/items/manticore_shield": "蝎狮盾",
-        "/items/tome_of_healing": "治疗之书",
-        "/items/tome_of_the_elements": "元素之书",
-        "/items/watchful_relic": "警戒遗物",
-        "/items/bishops_codex": "主教法典",
-        "/items/bishops_codex_refined": "主教法典 ★",
-        "/items/cheese_buckler": "奶酪圆盾",
-        "/items/verdant_buckler": "翠绿圆盾",
-        "/items/azure_buckler": "蔚蓝圆盾",
-        "/items/burble_buckler": "深紫圆盾",
-        "/items/crimson_buckler": "绛红圆盾",
-        "/items/rainbow_buckler": "彩虹圆盾",
-        "/items/holy_buckler": "神圣圆盾",
-        "/items/wooden_shield": "木盾",
-        "/items/birch_shield": "桦木盾",
-        "/items/cedar_shield": "雪松盾",
-        "/items/purpleheart_shield": "紫心盾",
-        "/items/ginkgo_shield": "银杏盾",
-        "/items/redwood_shield": "红杉盾",
-        "/items/arcane_shield": "神秘盾",
-        "/items/gatherer_cape": "采集者披风",
-        "/items/gatherer_cape_refined": "采集者披风 ★",
-        "/items/artificer_cape": "工匠披风",
-        "/items/artificer_cape_refined": "工匠披风 ★",
-        "/items/culinary_cape": "厨师披风",
-        "/items/culinary_cape_refined": "厨师披风 ★",
-        "/items/chance_cape": "机缘披风",
-        "/items/chance_cape_refined": "机缘披风 ★",
-        "/items/sinister_cape": "阴森披风",
-        "/items/sinister_cape_refined": "阴森披风 ★",
-        "/items/chimerical_quiver": "奇幻箭袋",
-        "/items/chimerical_quiver_refined": "奇幻箭袋 ★",
-        "/items/enchanted_cloak": "秘法披风",
-        "/items/enchanted_cloak_refined": "秘法披风 ★",
-        "/items/red_culinary_hat": "红色厨师帽",
-        "/items/snail_shell_helmet": "蜗牛壳头盔",
-        "/items/vision_helmet": "视觉头盔",
-        "/items/fluffy_red_hat": "蓬松红帽子",
-        "/items/corsair_helmet": "掠夺者头盔",
-        "/items/corsair_helmet_refined": "掠夺者头盔 ★",
-        "/items/acrobatic_hood": "杂技师兜帽",
-        "/items/acrobatic_hood_refined": "杂技师兜帽 ★",
-        "/items/magicians_hat": "魔术师帽",
-        "/items/magicians_hat_refined": "魔术师帽 ★",
-        "/items/cheese_helmet": "奶酪头盔",
-        "/items/verdant_helmet": "翠绿头盔",
-        "/items/azure_helmet": "蔚蓝头盔",
-        "/items/burble_helmet": "深紫头盔",
-        "/items/crimson_helmet": "绛红头盔",
-        "/items/rainbow_helmet": "彩虹头盔",
-        "/items/holy_helmet": "神圣头盔",
-        "/items/rough_hood": "粗糙兜帽",
-        "/items/reptile_hood": "爬行动物兜帽",
-        "/items/gobo_hood": "哥布林兜帽",
-        "/items/beast_hood": "野兽兜帽",
-        "/items/umbral_hood": "暗影兜帽",
-        "/items/cotton_hat": "棉帽",
-        "/items/linen_hat": "亚麻帽",
-        "/items/bamboo_hat": "竹帽",
-        "/items/silk_hat": "丝帽",
-        "/items/radiant_hat": "光辉帽",
-        "/items/dairyhands_top": "挤奶工上衣",
-        "/items/foragers_top": "采摘者上衣",
-        "/items/lumberjacks_top": "伐木工上衣",
-        "/items/cheesemakers_top": "奶酪师上衣",
-        "/items/crafters_top": "工匠上衣",
-        "/items/tailors_top": "裁缝上衣",
-        "/items/chefs_top": "厨师上衣",
-        "/items/brewers_top": "饮品师上衣",
-        "/items/alchemists_top": "炼金师上衣",
-        "/items/enhancers_top": "强化师上衣",
-        "/items/gator_vest": "鳄鱼马甲",
-        "/items/turtle_shell_body": "龟壳胸甲",
-        "/items/colossus_plate_body": "巨像胸甲",
-        "/items/demonic_plate_body": "恶魔胸甲",
-        "/items/anchorbound_plate_body": "锚定胸甲",
-        "/items/anchorbound_plate_body_refined": "锚定胸甲 ★",
-        "/items/maelstrom_plate_body": "怒涛胸甲",
-        "/items/maelstrom_plate_body_refined": "怒涛胸甲 ★",
-        "/items/marine_tunic": "海洋皮衣",
-        "/items/revenant_tunic": "亡灵皮衣",
-        "/items/griffin_tunic": "狮鹫皮衣",
-        "/items/kraken_tunic": "克拉肯皮衣",
-        "/items/kraken_tunic_refined": "克拉肯皮衣 ★",
-        "/items/icy_robe_top": "冰霜袍服",
-        "/items/flaming_robe_top": "烈焰袍服",
-        "/items/luna_robe_top": "月神袍服",
-        "/items/royal_water_robe_top": "皇家水系袍服",
-        "/items/royal_water_robe_top_refined": "皇家水系袍服 ★",
-        "/items/royal_nature_robe_top": "皇家自然系袍服",
-        "/items/royal_nature_robe_top_refined": "皇家自然系袍服 ★",
-        "/items/royal_fire_robe_top": "皇家火系袍服",
-        "/items/royal_fire_robe_top_refined": "皇家火系袍服 ★",
-        "/items/cheese_plate_body": "奶酪胸甲",
-        "/items/verdant_plate_body": "翠绿胸甲",
-        "/items/azure_plate_body": "蔚蓝胸甲",
-        "/items/burble_plate_body": "深紫胸甲",
-        "/items/crimson_plate_body": "绛红胸甲",
-        "/items/rainbow_plate_body": "彩虹胸甲",
-        "/items/holy_plate_body": "神圣胸甲",
-        "/items/rough_tunic": "粗糙皮衣",
-        "/items/reptile_tunic": "爬行动物皮衣",
-        "/items/gobo_tunic": "哥布林皮衣",
-        "/items/beast_tunic": "野兽皮衣",
-        "/items/umbral_tunic": "暗影皮衣",
-        "/items/cotton_robe_top": "棉袍服",
-        "/items/linen_robe_top": "亚麻袍服",
-        "/items/bamboo_robe_top": "竹袍服",
-        "/items/silk_robe_top": "丝绸袍服",
-        "/items/radiant_robe_top": "光辉袍服",
-        "/items/dairyhands_bottoms": "挤奶工下装",
-        "/items/foragers_bottoms": "采摘者下装",
-        "/items/lumberjacks_bottoms": "伐木工下装",
-        "/items/cheesemakers_bottoms": "奶酪师下装",
-        "/items/crafters_bottoms": "工匠下装",
-        "/items/tailors_bottoms": "裁缝下装",
-        "/items/chefs_bottoms": "厨师下装",
-        "/items/brewers_bottoms": "饮品师下装",
-        "/items/alchemists_bottoms": "炼金师下装",
-        "/items/enhancers_bottoms": "强化师下装",
-        "/items/turtle_shell_legs": "龟壳腿甲",
-        "/items/colossus_plate_legs": "巨像腿甲",
-        "/items/demonic_plate_legs": "恶魔腿甲",
-        "/items/anchorbound_plate_legs": "锚定腿甲",
-        "/items/anchorbound_plate_legs_refined": "锚定腿甲 ★",
-        "/items/maelstrom_plate_legs": "怒涛腿甲",
-        "/items/maelstrom_plate_legs_refined": "怒涛腿甲 ★",
-        "/items/marine_chaps": "航海皮裤",
-        "/items/revenant_chaps": "亡灵皮裤",
-        "/items/griffin_chaps": "狮鹫皮裤",
-        "/items/kraken_chaps": "克拉肯皮裤",
-        "/items/kraken_chaps_refined": "克拉肯皮裤 ★",
-        "/items/icy_robe_bottoms": "冰霜袍裙",
-        "/items/flaming_robe_bottoms": "烈焰袍裙",
-        "/items/luna_robe_bottoms": "月神袍裙",
-        "/items/royal_water_robe_bottoms": "皇家水系袍裙",
-        "/items/royal_water_robe_bottoms_refined": "皇家水系袍裙 ★",
-        "/items/royal_nature_robe_bottoms": "皇家自然系袍裙",
-        "/items/royal_nature_robe_bottoms_refined": "皇家自然系袍裙 ★",
-        "/items/royal_fire_robe_bottoms": "皇家火系袍裙",
-        "/items/royal_fire_robe_bottoms_refined": "皇家火系袍裙 ★",
-        "/items/cheese_plate_legs": "奶酪腿甲",
-        "/items/verdant_plate_legs": "翠绿腿甲",
-        "/items/azure_plate_legs": "蔚蓝腿甲",
-        "/items/burble_plate_legs": "深紫腿甲",
-        "/items/crimson_plate_legs": "绛红腿甲",
-        "/items/rainbow_plate_legs": "彩虹腿甲",
-        "/items/holy_plate_legs": "神圣腿甲",
-        "/items/rough_chaps": "粗糙皮裤",
-        "/items/reptile_chaps": "爬行动物皮裤",
-        "/items/gobo_chaps": "哥布林皮裤",
-        "/items/beast_chaps": "野兽皮裤",
-        "/items/umbral_chaps": "暗影皮裤",
-        "/items/cotton_robe_bottoms": "棉袍裙",
-        "/items/linen_robe_bottoms": "亚麻袍裙",
-        "/items/bamboo_robe_bottoms": "竹袍裙",
-        "/items/silk_robe_bottoms": "丝绸袍裙",
-        "/items/radiant_robe_bottoms": "光辉袍裙",
-        "/items/enchanted_gloves": "附魔手套",
-        "/items/pincer_gloves": "蟹钳手套",
-        "/items/panda_gloves": "熊猫手套",
-        "/items/magnetic_gloves": "磁力手套",
-        "/items/dodocamel_gauntlets": "渡渡驼护手",
-        "/items/dodocamel_gauntlets_refined": "渡渡驼护手 ★",
-        "/items/sighted_bracers": "瞄准护腕",
-        "/items/marksman_bracers": "神射护腕",
-        "/items/marksman_bracers_refined": "神射护腕 ★",
-        "/items/chrono_gloves": "时空手套",
-        "/items/cheese_gauntlets": "奶酪护手",
-        "/items/verdant_gauntlets": "翠绿护手",
-        "/items/azure_gauntlets": "蔚蓝护手",
-        "/items/burble_gauntlets": "深紫护手",
-        "/items/crimson_gauntlets": "绛红护手",
-        "/items/rainbow_gauntlets": "彩虹护手",
-        "/items/holy_gauntlets": "神圣护手",
-        "/items/rough_bracers": "粗糙护腕",
-        "/items/reptile_bracers": "爬行动物护腕",
-        "/items/gobo_bracers": "哥布林护腕",
-        "/items/beast_bracers": "野兽护腕",
-        "/items/umbral_bracers": "暗影护腕",
-        "/items/cotton_gloves": "棉手套",
-        "/items/linen_gloves": "亚麻手套",
-        "/items/bamboo_gloves": "竹手套",
-        "/items/silk_gloves": "丝手套",
-        "/items/radiant_gloves": "光辉手套",
-        "/items/collectors_boots": "收藏家靴",
-        "/items/shoebill_shoes": "鲸头鹳鞋",
-        "/items/black_bear_shoes": "黑熊鞋",
-        "/items/grizzly_bear_shoes": "棕熊鞋",
-        "/items/polar_bear_shoes": "北极熊鞋",
-        "/items/pathbreaker_boots": "开路者靴",
-        "/items/pathbreaker_boots_refined": "开路者靴 ★",
-        "/items/centaur_boots": "半人马靴",
-        "/items/pathfinder_boots": "探路者靴",
-        "/items/pathfinder_boots_refined": "探路者靴 ★",
-        "/items/sorcerer_boots": "巫师靴",
-        "/items/pathseeker_boots": "寻路者靴",
-        "/items/pathseeker_boots_refined": "寻路者靴 ★",
-        "/items/cheese_boots": "奶酪靴",
-        "/items/verdant_boots": "翠绿靴",
-        "/items/azure_boots": "蔚蓝靴",
-        "/items/burble_boots": "深紫靴",
-        "/items/crimson_boots": "绛红靴",
-        "/items/rainbow_boots": "彩虹靴",
-        "/items/holy_boots": "神圣靴",
-        "/items/rough_boots": "粗糙靴",
-        "/items/reptile_boots": "爬行动物靴",
-        "/items/gobo_boots": "哥布林靴",
-        "/items/beast_boots": "野兽靴",
-        "/items/umbral_boots": "暗影靴",
-        "/items/cotton_boots": "棉靴",
-        "/items/linen_boots": "亚麻靴",
-        "/items/bamboo_boots": "竹靴",
-        "/items/silk_boots": "丝靴",
-        "/items/radiant_boots": "光辉靴",
-        "/items/small_pouch": "小袋子",
-        "/items/medium_pouch": "中袋子",
-        "/items/large_pouch": "大袋子",
-        "/items/giant_pouch": "巨大袋子",
-        "/items/gluttonous_pouch": "贪食之袋",
-        "/items/guzzling_pouch": "暴饮之囊",
-        "/items/necklace_of_efficiency": "效率项链",
-        "/items/fighter_necklace": "战士项链",
-        "/items/ranger_necklace": "射手项链",
-        "/items/wizard_necklace": "巫师项链",
-        "/items/necklace_of_wisdom": "经验项链",
-        "/items/necklace_of_speed": "速度项链",
-        "/items/philosophers_necklace": "贤者项链",
-        "/items/earrings_of_gathering": "采集耳环",
-        "/items/earrings_of_essence_find": "精华发现耳环",
-        "/items/earrings_of_armor": "护甲耳环",
-        "/items/earrings_of_regeneration": "恢复耳环",
-        "/items/earrings_of_resistance": "抗性耳环",
-        "/items/earrings_of_rare_find": "稀有发现耳环",
-        "/items/earrings_of_critical_strike": "暴击耳环",
-        "/items/philosophers_earrings": "贤者耳环",
-        "/items/ring_of_gathering": "采集戒指",
-        "/items/ring_of_essence_find": "精华发现戒指",
-        "/items/ring_of_armor": "护甲戒指",
-        "/items/ring_of_regeneration": "恢复戒指",
-        "/items/ring_of_resistance": "抗性戒指",
-        "/items/ring_of_rare_find": "稀有发现戒指",
-        "/items/ring_of_critical_strike": "暴击戒指",
-        "/items/philosophers_ring": "贤者戒指",
-        "/items/trainee_milking_charm": "实习挤奶护符",
-        "/items/basic_milking_charm": "基础挤奶护符",
-        "/items/advanced_milking_charm": "高级挤奶护符",
-        "/items/expert_milking_charm": "专家挤奶护符",
-        "/items/master_milking_charm": "大师挤奶护符",
-        "/items/grandmaster_milking_charm": "宗师挤奶护符",
-        "/items/trainee_foraging_charm": "实习采摘护符",
-        "/items/basic_foraging_charm": "基础采摘护符",
-        "/items/advanced_foraging_charm": "高级采摘护符",
-        "/items/expert_foraging_charm": "专家采摘护符",
-        "/items/master_foraging_charm": "大师采摘护符",
-        "/items/grandmaster_foraging_charm": "宗师采摘护符",
-        "/items/trainee_woodcutting_charm": "实习伐木护符",
-        "/items/basic_woodcutting_charm": "基础伐木护符",
-        "/items/advanced_woodcutting_charm": "高级伐木护符",
-        "/items/expert_woodcutting_charm": "专家伐木护符",
-        "/items/master_woodcutting_charm": "大师伐木护符",
-        "/items/grandmaster_woodcutting_charm": "宗师伐木护符",
-        "/items/trainee_cheesesmithing_charm": "实习奶酪锻造护符",
-        "/items/basic_cheesesmithing_charm": "基础奶酪锻造护符",
-        "/items/advanced_cheesesmithing_charm": "高级奶酪锻造护符",
-        "/items/expert_cheesesmithing_charm": "专家奶酪锻造护符",
-        "/items/master_cheesesmithing_charm": "大师奶酪锻造护符",
-        "/items/grandmaster_cheesesmithing_charm": "宗师奶酪锻造护符",
-        "/items/trainee_crafting_charm": "实习制作护符",
-        "/items/basic_crafting_charm": "基础制作护符",
-        "/items/advanced_crafting_charm": "高级制作护符",
-        "/items/expert_crafting_charm": "专家制作护符",
-        "/items/master_crafting_charm": "大师制作护符",
-        "/items/grandmaster_crafting_charm": "宗师制作护符",
-        "/items/trainee_tailoring_charm": "实习缝纫护符",
-        "/items/basic_tailoring_charm": "基础缝纫护符",
-        "/items/advanced_tailoring_charm": "高级缝纫护符",
-        "/items/expert_tailoring_charm": "专家缝纫护符",
-        "/items/master_tailoring_charm": "大师缝纫护符",
-        "/items/grandmaster_tailoring_charm": "宗师缝纫护符",
-        "/items/trainee_cooking_charm": "实习烹饪护符",
-        "/items/basic_cooking_charm": "基础烹饪护符",
-        "/items/advanced_cooking_charm": "高级烹饪护符",
-        "/items/expert_cooking_charm": "专家烹饪护符",
-        "/items/master_cooking_charm": "大师烹饪护符",
-        "/items/grandmaster_cooking_charm": "宗师烹饪护符",
-        "/items/trainee_brewing_charm": "实习冲泡护符",
-        "/items/basic_brewing_charm": "基础冲泡护符",
-        "/items/advanced_brewing_charm": "高级冲泡护符",
-        "/items/expert_brewing_charm": "专家冲泡护符",
-        "/items/master_brewing_charm": "大师冲泡护符",
-        "/items/grandmaster_brewing_charm": "宗师冲泡护符",
-        "/items/trainee_alchemy_charm": "实习炼金护符",
-        "/items/basic_alchemy_charm": "基础炼金护符",
-        "/items/advanced_alchemy_charm": "高级炼金护符",
-        "/items/expert_alchemy_charm": "专家炼金护符",
-        "/items/master_alchemy_charm": "大师炼金护符",
-        "/items/grandmaster_alchemy_charm": "宗师炼金护符",
-        "/items/trainee_enhancing_charm": "实习强化护符",
-        "/items/basic_enhancing_charm": "基础强化护符",
-        "/items/advanced_enhancing_charm": "高级强化护符",
-        "/items/expert_enhancing_charm": "专家强化护符",
-        "/items/master_enhancing_charm": "大师强化护符",
-        "/items/grandmaster_enhancing_charm": "宗师强化护符",
-        "/items/trainee_stamina_charm": "实习耐力护符",
-        "/items/basic_stamina_charm": "基础耐力护符",
-        "/items/advanced_stamina_charm": "高级耐力护符",
-        "/items/expert_stamina_charm": "专家耐力护符",
-        "/items/master_stamina_charm": "大师耐力护符",
-        "/items/grandmaster_stamina_charm": "宗师耐力护符",
-        "/items/trainee_intelligence_charm": "实习智力护符",
-        "/items/basic_intelligence_charm": "基础智力护符",
-        "/items/advanced_intelligence_charm": "高级智力护符",
-        "/items/expert_intelligence_charm": "专家智力护符",
-        "/items/master_intelligence_charm": "大师智力护符",
-        "/items/grandmaster_intelligence_charm": "宗师智力护符",
-        "/items/trainee_attack_charm": "实习攻击护符",
-        "/items/basic_attack_charm": "基础攻击护符",
-        "/items/advanced_attack_charm": "高级攻击护符",
-        "/items/expert_attack_charm": "专家攻击护符",
-        "/items/master_attack_charm": "大师攻击护符",
-        "/items/grandmaster_attack_charm": "宗师攻击护符",
-        "/items/trainee_defense_charm": "实习防御护符",
-        "/items/basic_defense_charm": "基础防御护符",
-        "/items/advanced_defense_charm": "高级防御护符",
-        "/items/expert_defense_charm": "专家防御护符",
-        "/items/master_defense_charm": "大师防御护符",
-        "/items/grandmaster_defense_charm": "宗师防御护符",
-        "/items/trainee_melee_charm": "实习近战护符",
-        "/items/basic_melee_charm": "基础近战护符",
-        "/items/advanced_melee_charm": "高级近战护符",
-        "/items/expert_melee_charm": "专家近战护符",
-        "/items/master_melee_charm": "大师近战护符",
-        "/items/grandmaster_melee_charm": "宗师近战护符",
-        "/items/trainee_ranged_charm": "实习远程护符",
-        "/items/basic_ranged_charm": "基础远程护符",
-        "/items/advanced_ranged_charm": "高级远程护符",
-        "/items/expert_ranged_charm": "专家远程护符",
-        "/items/master_ranged_charm": "大师远程护符",
-        "/items/grandmaster_ranged_charm": "宗师远程护符",
-        "/items/trainee_magic_charm": "实习魔法护符",
-        "/items/basic_magic_charm": "基础魔法护符",
-        "/items/advanced_magic_charm": "高级魔法护符",
-        "/items/expert_magic_charm": "专家魔法护符",
-        "/items/master_magic_charm": "大师魔法护符",
-        "/items/grandmaster_magic_charm": "宗师魔法护符",
-        "/items/basic_task_badge": "基础任务徽章",
-        "/items/advanced_task_badge": "高级任务徽章",
-        "/items/expert_task_badge": "专家任务徽章",
-        "/items/celestial_brush": "星空刷子",
-        "/items/cheese_brush": "奶酪刷子",
-        "/items/verdant_brush": "翠绿刷子",
-        "/items/azure_brush": "蔚蓝刷子",
-        "/items/burble_brush": "深紫刷子",
-        "/items/crimson_brush": "绛红刷子",
-        "/items/rainbow_brush": "彩虹刷子",
-        "/items/holy_brush": "神圣刷子",
-        "/items/celestial_shears": "星空剪刀",
-        "/items/cheese_shears": "奶酪剪刀",
-        "/items/verdant_shears": "翠绿剪刀",
-        "/items/azure_shears": "蔚蓝剪刀",
-        "/items/burble_shears": "深紫剪刀",
-        "/items/crimson_shears": "绛红剪刀",
-        "/items/rainbow_shears": "彩虹剪刀",
-        "/items/holy_shears": "神圣剪刀",
-        "/items/celestial_hatchet": "星空斧头",
-        "/items/cheese_hatchet": "奶酪斧头",
-        "/items/verdant_hatchet": "翠绿斧头",
-        "/items/azure_hatchet": "蔚蓝斧头",
-        "/items/burble_hatchet": "深紫斧头",
-        "/items/crimson_hatchet": "绛红斧头",
-        "/items/rainbow_hatchet": "彩虹斧头",
-        "/items/holy_hatchet": "神圣斧头",
-        "/items/celestial_hammer": "星空锤子",
-        "/items/cheese_hammer": "奶酪锤子",
-        "/items/verdant_hammer": "翠绿锤子",
-        "/items/azure_hammer": "蔚蓝锤子",
-        "/items/burble_hammer": "深紫锤子",
-        "/items/crimson_hammer": "绛红锤子",
-        "/items/rainbow_hammer": "彩虹锤子",
-        "/items/holy_hammer": "神圣锤子",
-        "/items/celestial_chisel": "星空凿子",
-        "/items/cheese_chisel": "奶酪凿子",
-        "/items/verdant_chisel": "翠绿凿子",
-        "/items/azure_chisel": "蔚蓝凿子",
-        "/items/burble_chisel": "深紫凿子",
-        "/items/crimson_chisel": "绛红凿子",
-        "/items/rainbow_chisel": "彩虹凿子",
-        "/items/holy_chisel": "神圣凿子",
-        "/items/celestial_needle": "星空针",
-        "/items/cheese_needle": "奶酪针",
-        "/items/verdant_needle": "翠绿针",
-        "/items/azure_needle": "蔚蓝针",
-        "/items/burble_needle": "深紫针",
-        "/items/crimson_needle": "绛红针",
-        "/items/rainbow_needle": "彩虹针",
-        "/items/holy_needle": "神圣针",
-        "/items/celestial_spatula": "星空锅铲",
-        "/items/cheese_spatula": "奶酪锅铲",
-        "/items/verdant_spatula": "翠绿锅铲",
-        "/items/azure_spatula": "蔚蓝锅铲",
-        "/items/burble_spatula": "深紫锅铲",
-        "/items/crimson_spatula": "绛红锅铲",
-        "/items/rainbow_spatula": "彩虹锅铲",
-        "/items/holy_spatula": "神圣锅铲",
-        "/items/celestial_pot": "星空壶",
-        "/items/cheese_pot": "奶酪壶",
-        "/items/verdant_pot": "翠绿壶",
-        "/items/azure_pot": "蔚蓝壶",
-        "/items/burble_pot": "深紫壶",
-        "/items/crimson_pot": "绛红壶",
-        "/items/rainbow_pot": "彩虹壶",
-        "/items/holy_pot": "神圣壶",
-        "/items/celestial_alembic": "星空蒸馏器",
-        "/items/cheese_alembic": "奶酪蒸馏器",
-        "/items/verdant_alembic": "翠绿蒸馏器",
-        "/items/azure_alembic": "蔚蓝蒸馏器",
-        "/items/burble_alembic": "深紫蒸馏器",
-        "/items/crimson_alembic": "绛红蒸馏器",
-        "/items/rainbow_alembic": "彩虹蒸馏器",
-        "/items/holy_alembic": "神圣蒸馏器",
-        "/items/celestial_enhancer": "星空强化器",
-        "/items/cheese_enhancer": "奶酪强化器",
-        "/items/verdant_enhancer": "翠绿强化器",
-        "/items/azure_enhancer": "蔚蓝强化器",
-        "/items/burble_enhancer": "深紫强化器",
-        "/items/crimson_enhancer": "绛红强化器",
-        "/items/rainbow_enhancer": "彩虹强化器",
-        "/items/holy_enhancer": "神圣强化器",
-        "/items/milk": "牛奶",
-        "/items/verdant_milk": "翠绿牛奶",
-        "/items/azure_milk": "蔚蓝牛奶",
-        "/items/burble_milk": "深紫牛奶",
-        "/items/crimson_milk": "绛红牛奶",
-        "/items/rainbow_milk": "彩虹牛奶",
-        "/items/holy_milk": "神圣牛奶",
-        "/items/cheese": "奶酪",
-        "/items/verdant_cheese": "翠绿奶酪",
-        "/items/azure_cheese": "蔚蓝奶酪",
-        "/items/burble_cheese": "深紫奶酪",
-        "/items/crimson_cheese": "绛红奶酪",
-        "/items/rainbow_cheese": "彩虹奶酪",
-        "/items/holy_cheese": "神圣奶酪",
-        "/items/log": "原木",
-        "/items/birch_log": "白桦原木",
-        "/items/cedar_log": "雪松原木",
-        "/items/purpleheart_log": "紫心原木",
-        "/items/ginkgo_log": "银杏原木",
-        "/items/redwood_log": "红杉原木",
-        "/items/arcane_log": "神秘原木",
-        "/items/lumber": "木板",
-        "/items/birch_lumber": "白桦木板",
-        "/items/cedar_lumber": "雪松木板",
-        "/items/purpleheart_lumber": "紫心木板",
-        "/items/ginkgo_lumber": "银杏木板",
-        "/items/redwood_lumber": "红杉木板",
-        "/items/arcane_lumber": "神秘木板",
-        "/items/rough_hide": "粗糙兽皮",
-        "/items/reptile_hide": "爬行动物皮",
-        "/items/gobo_hide": "哥布林皮",
-        "/items/beast_hide": "野兽皮",
-        "/items/umbral_hide": "暗影皮",
-        "/items/rough_leather": "粗糙皮革",
-        "/items/reptile_leather": "爬行动物皮革",
-        "/items/gobo_leather": "哥布林皮革",
-        "/items/beast_leather": "野兽皮革",
-        "/items/umbral_leather": "暗影皮革",
-        "/items/cotton": "棉花",
-        "/items/flax": "亚麻",
-        "/items/bamboo_branch": "竹子",
-        "/items/cocoon": "蚕茧",
-        "/items/radiant_fiber": "光辉纤维",
-        "/items/cotton_fabric": "棉花布料",
-        "/items/linen_fabric": "亚麻布料",
-        "/items/bamboo_fabric": "竹子布料",
-        "/items/silk_fabric": "丝绸",
-        "/items/radiant_fabric": "光辉布料",
-        "/items/egg": "鸡蛋",
-        "/items/wheat": "小麦",
-        "/items/sugar": "糖",
-        "/items/blueberry": "蓝莓",
-        "/items/blackberry": "黑莓",
-        "/items/strawberry": "草莓",
-        "/items/mooberry": "哞莓",
-        "/items/marsberry": "火星莓",
-        "/items/spaceberry": "太空莓",
-        "/items/apple": "苹果",
-        "/items/orange": "橙子",
-        "/items/plum": "李子",
-        "/items/peach": "桃子",
-        "/items/dragon_fruit": "火龙果",
-        "/items/star_fruit": "杨桃",
-        "/items/arabica_coffee_bean": "低级咖啡豆",
-        "/items/robusta_coffee_bean": "中级咖啡豆",
-        "/items/liberica_coffee_bean": "高级咖啡豆",
-        "/items/excelsa_coffee_bean": "特级咖啡豆",
-        "/items/fieriosa_coffee_bean": "火山咖啡豆",
-        "/items/spacia_coffee_bean": "太空咖啡豆",
-        "/items/green_tea_leaf": "绿茶叶",
-        "/items/black_tea_leaf": "黑茶叶",
-        "/items/burble_tea_leaf": "紫茶叶",
-        "/items/moolong_tea_leaf": "哞龙茶叶",
-        "/items/red_tea_leaf": "红茶叶",
-        "/items/emp_tea_leaf": "虚空茶叶",
-        "/items/catalyst_of_coinification": "点金催化剂",
-        "/items/catalyst_of_decomposition": "分解催化剂",
-        "/items/catalyst_of_transmutation": "转化催化剂",
-        "/items/prime_catalyst": "至高催化剂",
-        "/items/snake_fang": "蛇牙",
-        "/items/shoebill_feather": "鲸头鹳羽毛",
-        "/items/snail_shell": "蜗牛壳",
-        "/items/crab_pincer": "蟹钳",
-        "/items/turtle_shell": "乌龟壳",
-        "/items/marine_scale": "海洋鳞片",
-        "/items/treant_bark": "树皮",
-        "/items/centaur_hoof": "半人马蹄",
-        "/items/luna_wing": "月神翼",
-        "/items/gobo_rag": "哥布林抹布",
-        "/items/goggles": "护目镜",
-        "/items/magnifying_glass": "放大镜",
-        "/items/eye_of_the_watcher": "观察者之眼",
-        "/items/icy_cloth": "冰霜织物",
-        "/items/flaming_cloth": "烈焰织物",
-        "/items/sorcerers_sole": "魔法师鞋底",
-        "/items/chrono_sphere": "时空球",
-        "/items/frost_sphere": "冰霜球",
-        "/items/panda_fluff": "熊猫绒",
-        "/items/black_bear_fluff": "黑熊绒",
-        "/items/grizzly_bear_fluff": "棕熊绒",
-        "/items/polar_bear_fluff": "北极熊绒",
-        "/items/red_panda_fluff": "小熊猫绒",
-        "/items/magnet": "磁铁",
-        "/items/stalactite_shard": "钟乳石碎片",
-        "/items/living_granite": "花岗岩",
-        "/items/colossus_core": "巨像核心",
-        "/items/vampire_fang": "吸血鬼之牙",
-        "/items/werewolf_claw": "狼人之爪",
-        "/items/revenant_anima": "亡者之魂",
-        "/items/soul_fragment": "灵魂碎片",
-        "/items/infernal_ember": "地狱余烬",
-        "/items/demonic_core": "恶魔核心",
-        "/items/griffin_leather": "狮鹫之皮",
-        "/items/manticore_sting": "蝎狮之刺",
-        "/items/jackalope_antler": "鹿角兔之角",
-        "/items/dodocamel_plume": "渡渡驼之翎",
-        "/items/griffin_talon": "狮鹫之爪",
-        "/items/chimerical_refinement_shard": "奇幻精炼碎片",
-        "/items/acrobats_ribbon": "杂技师彩带",
-        "/items/magicians_cloth": "魔术师织物",
-        "/items/chaotic_chain": "混沌锁链",
-        "/items/cursed_ball": "诅咒之球",
-        "/items/sinister_refinement_shard": "阴森精炼碎片",
-        "/items/royal_cloth": "皇家织物",
-        "/items/knights_ingot": "骑士之锭",
-        "/items/bishops_scroll": "主教卷轴",
-        "/items/regal_jewel": "君王宝石",
-        "/items/sundering_jewel": "裂空宝石",
-        "/items/enchanted_refinement_shard": "秘法精炼碎片",
-        "/items/marksman_brooch": "神射胸针",
-        "/items/corsair_crest": "掠夺者徽章",
-        "/items/damaged_anchor": "破损船锚",
-        "/items/maelstrom_plating": "怒涛甲片",
-        "/items/kraken_leather": "克拉肯皮革",
-        "/items/kraken_fang": "克拉肯之牙",
-        "/items/pirate_refinement_shard": "海盗精炼碎片",
-        "/items/pathbreaker_lodestone": "开路者磁石",
-        "/items/pathfinder_lodestone": "探路者磁石",
-        "/items/pathseeker_lodestone": "寻路者磁石",
-        "/items/labyrinth_refinement_shard": "迷宫精炼碎片",
-        "/items/butter_of_proficiency": "精通之油",
-        "/items/thread_of_expertise": "专精之线",
-        "/items/branch_of_insight": "洞察之枝",
-        "/items/gluttonous_energy": "贪食能量",
-        "/items/guzzling_energy": "暴饮能量",
-        "/items/milking_essence": "挤奶精华",
-        "/items/foraging_essence": "采摘精华",
-        "/items/woodcutting_essence": "伐木精华",
-        "/items/cheesesmithing_essence": "奶酪锻造精华",
-        "/items/crafting_essence": "制作精华",
-        "/items/tailoring_essence": "缝纫精华",
-        "/items/cooking_essence": "烹饪精华",
-        "/items/brewing_essence": "冲泡精华",
-        "/items/alchemy_essence": "炼金精华",
-        "/items/enhancing_essence": "强化精华",
-        "/items/swamp_essence": "沼泽精华",
-        "/items/aqua_essence": "海洋精华",
-        "/items/jungle_essence": "丛林精华",
-        "/items/gobo_essence": "哥布林精华",
-        "/items/eyessence": "眼精华",
-        "/items/sorcerer_essence": "法师精华",
-        "/items/bear_essence": "熊熊精华",
-        "/items/golem_essence": "魔像精华",
-        "/items/twilight_essence": "暮光精华",
-        "/items/abyssal_essence": "地狱精华",
-        "/items/chimerical_essence": "奇幻精华",
-        "/items/sinister_essence": "阴森精华",
-        "/items/enchanted_essence": "秘法精华",
-        "/items/pirate_essence": "海盗精华",
-        "/items/labyrinth_essence": "迷宫精华",
-        "/items/task_crystal": "任务水晶",
-        "/items/star_fragment": "星光碎片",
-        "/items/pearl": "珍珠",
-        "/items/amber": "琥珀",
-        "/items/garnet": "石榴石",
-        "/items/jade": "翡翠",
-        "/items/amethyst": "紫水晶",
-        "/items/moonstone": "月亮石",
-        "/items/sunstone": "太阳石",
-        "/items/philosophers_stone": "贤者之石",
-        "/items/crushed_pearl": "珍珠碎片",
-        "/items/crushed_amber": "琥珀碎片",
-        "/items/crushed_garnet": "石榴石碎片",
-        "/items/crushed_jade": "翡翠碎片",
-        "/items/crushed_amethyst": "紫水晶碎片",
-        "/items/crushed_moonstone": "月亮石碎片",
-        "/items/crushed_sunstone": "太阳石碎片",
-        "/items/crushed_philosophers_stone": "贤者之石碎片",
-        "/items/shard_of_protection": "保护碎片",
-        "/items/mirror_of_protection": "保护之镜",
-        "/items/philosophers_mirror": "贤者之镜",
-        "/items/basic_torch": "基础火把",
-        "/items/advanced_torch": "进阶火把",
-        "/items/expert_torch": "专家火把",
-        "/items/basic_shroud": "基础斗篷",
-        "/items/advanced_shroud": "进阶斗篷",
-        "/items/expert_shroud": "专家斗篷",
-        "/items/basic_beacon": "基础探照灯",
-        "/items/advanced_beacon": "进阶探照灯",
-        "/items/expert_beacon": "专家探照灯",
-        "/items/basic_food_crate": "基础食物箱",
-        "/items/advanced_food_crate": "进阶食物箱",
-        "/items/expert_food_crate": "专家食物箱",
-        "/items/basic_tea_crate": "基础茶叶箱",
-        "/items/advanced_tea_crate": "进阶茶叶箱",
-        "/items/expert_tea_crate": "专家茶叶箱",
-        "/items/basic_coffee_crate": "基础咖啡箱",
-        "/items/advanced_coffee_crate": "进阶咖啡箱",
-        "/items/expert_coffee_crate": "专家咖啡箱"
-      },
-      "actionNames": {
-        "/actions/milking/cow": "奶牛",
-        "/actions/milking/verdant_cow": "翠绿奶牛",
-        "/actions/milking/azure_cow": "蔚蓝奶牛",
-        "/actions/milking/burble_cow": "深紫奶牛",
-        "/actions/milking/crimson_cow": "绛红奶牛",
-        "/actions/milking/unicow": "彩虹奶牛",
-        "/actions/milking/holy_cow": "神圣奶牛",
-        "/actions/foraging/egg": "鸡蛋",
-        "/actions/foraging/wheat": "小麦",
-        "/actions/foraging/sugar": "糖",
-        "/actions/foraging/cotton": "棉花",
-        "/actions/foraging/farmland": "翠野农场",
-        "/actions/foraging/blueberry": "蓝莓",
-        "/actions/foraging/apple": "苹果",
-        "/actions/foraging/arabica_coffee_bean": "低级咖啡豆",
-        "/actions/foraging/flax": "亚麻",
-        "/actions/foraging/shimmering_lake": "波光湖泊",
-        "/actions/foraging/blackberry": "黑莓",
-        "/actions/foraging/orange": "橙子",
-        "/actions/foraging/robusta_coffee_bean": "中级咖啡豆",
-        "/actions/foraging/misty_forest": "迷雾森林",
-        "/actions/foraging/strawberry": "草莓",
-        "/actions/foraging/plum": "李子",
-        "/actions/foraging/liberica_coffee_bean": "高级咖啡豆",
-        "/actions/foraging/bamboo_branch": "竹子",
-        "/actions/foraging/burble_beach": "深紫沙滩",
-        "/actions/foraging/mooberry": "哞莓",
-        "/actions/foraging/peach": "桃子",
-        "/actions/foraging/excelsa_coffee_bean": "特级咖啡豆",
-        "/actions/foraging/cocoon": "蚕茧",
-        "/actions/foraging/silly_cow_valley": "傻牛山谷",
-        "/actions/foraging/marsberry": "火星莓",
-        "/actions/foraging/dragon_fruit": "火龙果",
-        "/actions/foraging/fieriosa_coffee_bean": "火山咖啡豆",
-        "/actions/foraging/olympus_mons": "奥林匹斯山",
-        "/actions/foraging/spaceberry": "太空莓",
-        "/actions/foraging/star_fruit": "杨桃",
-        "/actions/foraging/spacia_coffee_bean": "太空咖啡豆",
-        "/actions/foraging/radiant_fiber": "光辉纤维",
-        "/actions/foraging/asteroid_belt": "小行星带",
-        "/actions/woodcutting/tree": "树",
-        "/actions/woodcutting/birch_tree": "桦树",
-        "/actions/woodcutting/cedar_tree": "雪松树",
-        "/actions/woodcutting/purpleheart_tree": "紫心树",
-        "/actions/woodcutting/ginkgo_tree": "银杏树",
-        "/actions/woodcutting/redwood_tree": "红杉树",
-        "/actions/woodcutting/arcane_tree": "奥秘树",
-        "/actions/cheesesmithing/cheese": "奶酪",
-        "/actions/cheesesmithing/cheese_boots": "奶酪靴",
-        "/actions/cheesesmithing/cheese_gauntlets": "奶酪护手",
-        "/actions/cheesesmithing/cheese_sword": "奶酪剑",
-        "/actions/cheesesmithing/cheese_brush": "奶酪刷子",
-        "/actions/cheesesmithing/cheese_shears": "奶酪剪刀",
-        "/actions/cheesesmithing/cheese_hatchet": "奶酪斧头",
-        "/actions/cheesesmithing/cheese_spear": "奶酪长枪",
-        "/actions/cheesesmithing/cheese_hammer": "奶酪锤子",
-        "/actions/cheesesmithing/cheese_chisel": "奶酪凿子",
-        "/actions/cheesesmithing/cheese_needle": "奶酪针",
-        "/actions/cheesesmithing/cheese_spatula": "奶酪锅铲",
-        "/actions/cheesesmithing/cheese_pot": "奶酪壶",
-        "/actions/cheesesmithing/cheese_mace": "奶酪钉头锤",
-        "/actions/cheesesmithing/cheese_alembic": "奶酪蒸馏器",
-        "/actions/cheesesmithing/cheese_enhancer": "奶酪强化器",
-        "/actions/cheesesmithing/cheese_helmet": "奶酪头盔",
-        "/actions/cheesesmithing/cheese_buckler": "奶酪圆盾",
-        "/actions/cheesesmithing/cheese_bulwark": "奶酪重盾",
-        "/actions/cheesesmithing/cheese_plate_legs": "奶酪腿甲",
-        "/actions/cheesesmithing/cheese_plate_body": "奶酪胸甲",
-        "/actions/cheesesmithing/verdant_cheese": "翠绿奶酪",
-        "/actions/cheesesmithing/verdant_boots": "翠绿靴",
-        "/actions/cheesesmithing/verdant_gauntlets": "翠绿护手",
-        "/actions/cheesesmithing/verdant_sword": "翠绿剑",
-        "/actions/cheesesmithing/verdant_brush": "翠绿刷子",
-        "/actions/cheesesmithing/verdant_shears": "翠绿剪刀",
-        "/actions/cheesesmithing/verdant_hatchet": "翠绿斧头",
-        "/actions/cheesesmithing/verdant_spear": "翠绿长枪",
-        "/actions/cheesesmithing/verdant_hammer": "翠绿锤子",
-        "/actions/cheesesmithing/verdant_chisel": "翠绿凿子",
-        "/actions/cheesesmithing/verdant_needle": "翠绿针",
-        "/actions/cheesesmithing/verdant_spatula": "翠绿锅铲",
-        "/actions/cheesesmithing/verdant_pot": "翠绿壶",
-        "/actions/cheesesmithing/verdant_mace": "翠绿钉头锤",
-        "/actions/cheesesmithing/snake_fang_dirk": "蛇牙短剑",
-        "/actions/cheesesmithing/verdant_alembic": "翠绿蒸馏器",
-        "/actions/cheesesmithing/verdant_enhancer": "翠绿强化器",
-        "/actions/cheesesmithing/verdant_helmet": "翠绿头盔",
-        "/actions/cheesesmithing/verdant_buckler": "翠绿圆盾",
-        "/actions/cheesesmithing/verdant_bulwark": "翠绿重盾",
-        "/actions/cheesesmithing/verdant_plate_legs": "翠绿腿甲",
-        "/actions/cheesesmithing/verdant_plate_body": "翠绿胸甲",
-        "/actions/cheesesmithing/azure_cheese": "蔚蓝奶酪",
-        "/actions/cheesesmithing/azure_boots": "蔚蓝靴",
-        "/actions/cheesesmithing/basic_beacon": "基础探照灯",
-        "/actions/cheesesmithing/azure_gauntlets": "蔚蓝护手",
-        "/actions/cheesesmithing/azure_sword": "蔚蓝剑",
-        "/actions/cheesesmithing/azure_brush": "蔚蓝刷子",
-        "/actions/cheesesmithing/azure_shears": "蔚蓝剪刀",
-        "/actions/cheesesmithing/azure_hatchet": "蔚蓝斧头",
-        "/actions/cheesesmithing/azure_spear": "蔚蓝长枪",
-        "/actions/cheesesmithing/azure_hammer": "蔚蓝锤子",
-        "/actions/cheesesmithing/azure_chisel": "蔚蓝凿子",
-        "/actions/cheesesmithing/azure_needle": "蔚蓝针",
-        "/actions/cheesesmithing/azure_spatula": "蔚蓝锅铲",
-        "/actions/cheesesmithing/azure_pot": "蔚蓝壶",
-        "/actions/cheesesmithing/azure_mace": "蔚蓝钉头锤",
-        "/actions/cheesesmithing/pincer_gloves": "蟹钳手套",
-        "/actions/cheesesmithing/azure_alembic": "蔚蓝蒸馏器",
-        "/actions/cheesesmithing/azure_enhancer": "蔚蓝强化器",
-        "/actions/cheesesmithing/azure_helmet": "蔚蓝头盔",
-        "/actions/cheesesmithing/azure_buckler": "蔚蓝圆盾",
-        "/actions/cheesesmithing/azure_bulwark": "蔚蓝重盾",
-        "/actions/cheesesmithing/azure_plate_legs": "蔚蓝腿甲",
-        "/actions/cheesesmithing/snail_shell_helmet": "蜗牛壳头盔",
-        "/actions/cheesesmithing/azure_plate_body": "蔚蓝胸甲",
-        "/actions/cheesesmithing/turtle_shell_legs": "龟壳腿甲",
-        "/actions/cheesesmithing/turtle_shell_body": "龟壳胸甲",
-        "/actions/cheesesmithing/burble_cheese": "深紫奶酪",
-        "/actions/cheesesmithing/burble_boots": "深紫靴",
-        "/actions/cheesesmithing/burble_gauntlets": "深紫护手",
-        "/actions/cheesesmithing/burble_sword": "深紫剑",
-        "/actions/cheesesmithing/burble_brush": "深紫刷子",
-        "/actions/cheesesmithing/burble_shears": "深紫剪刀",
-        "/actions/cheesesmithing/burble_hatchet": "深紫斧头",
-        "/actions/cheesesmithing/burble_spear": "深紫长枪",
-        "/actions/cheesesmithing/burble_hammer": "深紫锤子",
-        "/actions/cheesesmithing/burble_chisel": "深紫凿子",
-        "/actions/cheesesmithing/burble_needle": "深紫针",
-        "/actions/cheesesmithing/burble_spatula": "深紫锅铲",
-        "/actions/cheesesmithing/burble_pot": "深紫壶",
-        "/actions/cheesesmithing/burble_mace": "深紫钉头锤",
-        "/actions/cheesesmithing/burble_alembic": "深紫蒸馏器",
-        "/actions/cheesesmithing/burble_enhancer": "深紫强化器",
-        "/actions/cheesesmithing/burble_helmet": "深紫头盔",
-        "/actions/cheesesmithing/burble_buckler": "深紫圆盾",
-        "/actions/cheesesmithing/burble_bulwark": "深紫重盾",
-        "/actions/cheesesmithing/burble_plate_legs": "深紫腿甲",
-        "/actions/cheesesmithing/burble_plate_body": "深紫胸甲",
-        "/actions/cheesesmithing/crimson_cheese": "绛红奶酪",
-        "/actions/cheesesmithing/crimson_boots": "绛红靴",
-        "/actions/cheesesmithing/advanced_beacon": "进阶探照灯",
-        "/actions/cheesesmithing/crimson_gauntlets": "绛红护手",
-        "/actions/cheesesmithing/crimson_sword": "绛红剑",
-        "/actions/cheesesmithing/crimson_brush": "绛红刷子",
-        "/actions/cheesesmithing/crimson_shears": "绛红剪刀",
-        "/actions/cheesesmithing/crimson_hatchet": "绛红斧头",
-        "/actions/cheesesmithing/crimson_spear": "绛红长枪",
-        "/actions/cheesesmithing/crimson_hammer": "绛红锤子",
-        "/actions/cheesesmithing/crimson_chisel": "绛红凿子",
-        "/actions/cheesesmithing/crimson_needle": "绛红针",
-        "/actions/cheesesmithing/crimson_spatula": "绛红锅铲",
-        "/actions/cheesesmithing/crimson_pot": "绛红壶",
-        "/actions/cheesesmithing/crimson_mace": "绛红钉头锤",
-        "/actions/cheesesmithing/crimson_alembic": "绛红蒸馏器",
-        "/actions/cheesesmithing/crimson_enhancer": "绛红强化器",
-        "/actions/cheesesmithing/crimson_helmet": "绛红头盔",
-        "/actions/cheesesmithing/crimson_buckler": "绛红圆盾",
-        "/actions/cheesesmithing/crimson_bulwark": "绛红重盾",
-        "/actions/cheesesmithing/crimson_plate_legs": "绛红腿甲",
-        "/actions/cheesesmithing/vision_helmet": "视觉头盔",
-        "/actions/cheesesmithing/vision_shield": "视觉盾",
-        "/actions/cheesesmithing/crimson_plate_body": "绛红胸甲",
-        "/actions/cheesesmithing/rainbow_cheese": "彩虹奶酪",
-        "/actions/cheesesmithing/rainbow_boots": "彩虹靴",
-        "/actions/cheesesmithing/black_bear_shoes": "黑熊鞋",
-        "/actions/cheesesmithing/grizzly_bear_shoes": "棕熊鞋",
-        "/actions/cheesesmithing/polar_bear_shoes": "北极熊鞋",
-        "/actions/cheesesmithing/rainbow_gauntlets": "彩虹护手",
-        "/actions/cheesesmithing/rainbow_sword": "彩虹剑",
-        "/actions/cheesesmithing/panda_gloves": "熊猫手套",
-        "/actions/cheesesmithing/rainbow_brush": "彩虹刷子",
-        "/actions/cheesesmithing/rainbow_shears": "彩虹剪刀",
-        "/actions/cheesesmithing/rainbow_hatchet": "彩虹斧头",
-        "/actions/cheesesmithing/rainbow_spear": "彩虹长枪",
-        "/actions/cheesesmithing/rainbow_hammer": "彩虹锤子",
-        "/actions/cheesesmithing/rainbow_chisel": "彩虹凿子",
-        "/actions/cheesesmithing/rainbow_needle": "彩虹针",
-        "/actions/cheesesmithing/rainbow_spatula": "彩虹锅铲",
-        "/actions/cheesesmithing/rainbow_pot": "彩虹壶",
-        "/actions/cheesesmithing/rainbow_mace": "彩虹钉头锤",
-        "/actions/cheesesmithing/rainbow_alembic": "彩虹蒸馏器",
-        "/actions/cheesesmithing/rainbow_enhancer": "彩虹强化器",
-        "/actions/cheesesmithing/rainbow_helmet": "彩虹头盔",
-        "/actions/cheesesmithing/rainbow_buckler": "彩虹圆盾",
-        "/actions/cheesesmithing/rainbow_bulwark": "彩虹重盾",
-        "/actions/cheesesmithing/rainbow_plate_legs": "彩虹腿甲",
-        "/actions/cheesesmithing/rainbow_plate_body": "彩虹胸甲",
-        "/actions/cheesesmithing/holy_cheese": "神圣奶酪",
-        "/actions/cheesesmithing/holy_boots": "神圣靴",
-        "/actions/cheesesmithing/expert_beacon": "专家探照灯",
-        "/actions/cheesesmithing/holy_gauntlets": "神圣护手",
-        "/actions/cheesesmithing/holy_sword": "神圣剑",
-        "/actions/cheesesmithing/holy_brush": "神圣刷子",
-        "/actions/cheesesmithing/holy_shears": "神圣剪刀",
-        "/actions/cheesesmithing/holy_hatchet": "神圣斧头",
-        "/actions/cheesesmithing/holy_spear": "神圣长枪",
-        "/actions/cheesesmithing/holy_hammer": "神圣锤子",
-        "/actions/cheesesmithing/holy_chisel": "神圣凿子",
-        "/actions/cheesesmithing/holy_needle": "神圣针",
-        "/actions/cheesesmithing/holy_spatula": "神圣锅铲",
-        "/actions/cheesesmithing/holy_pot": "神圣壶",
-        "/actions/cheesesmithing/holy_mace": "神圣钉头锤",
-        "/actions/cheesesmithing/magnetic_gloves": "磁力手套",
-        "/actions/cheesesmithing/stalactite_spear": "石钟长枪",
-        "/actions/cheesesmithing/granite_bludgeon": "花岗岩大棒",
-        "/actions/cheesesmithing/vampire_fang_dirk": "吸血鬼短剑",
-        "/actions/cheesesmithing/werewolf_slasher": "狼人关刀",
-        "/actions/cheesesmithing/holy_alembic": "神圣蒸馏器",
-        "/actions/cheesesmithing/holy_enhancer": "神圣强化器",
-        "/actions/cheesesmithing/holy_helmet": "神圣头盔",
-        "/actions/cheesesmithing/holy_buckler": "神圣圆盾",
-        "/actions/cheesesmithing/holy_bulwark": "神圣重盾",
-        "/actions/cheesesmithing/holy_plate_legs": "神圣腿甲",
-        "/actions/cheesesmithing/holy_plate_body": "神圣胸甲",
-        "/actions/cheesesmithing/celestial_brush": "星空刷子",
-        "/actions/cheesesmithing/celestial_shears": "星空剪刀",
-        "/actions/cheesesmithing/celestial_hatchet": "星空斧头",
-        "/actions/cheesesmithing/celestial_hammer": "星空锤子",
-        "/actions/cheesesmithing/celestial_chisel": "星空凿子",
-        "/actions/cheesesmithing/celestial_needle": "星空针",
-        "/actions/cheesesmithing/celestial_spatula": "星空锅铲",
-        "/actions/cheesesmithing/celestial_pot": "星空壶",
-        "/actions/cheesesmithing/celestial_alembic": "星空蒸馏器",
-        "/actions/cheesesmithing/celestial_enhancer": "星空强化器",
-        "/actions/cheesesmithing/colossus_plate_body": "巨像胸甲",
-        "/actions/cheesesmithing/colossus_plate_legs": "巨像腿甲",
-        "/actions/cheesesmithing/demonic_plate_body": "恶魔胸甲",
-        "/actions/cheesesmithing/demonic_plate_legs": "恶魔腿甲",
-        "/actions/cheesesmithing/spiked_bulwark": "尖刺重盾",
-        "/actions/cheesesmithing/pathbreaker_boots": "开路者靴",
-        "/actions/cheesesmithing/dodocamel_gauntlets": "渡渡驼护手",
-        "/actions/cheesesmithing/corsair_helmet": "掠夺者头盔",
-        "/actions/cheesesmithing/knights_aegis": "骑士盾",
-        "/actions/cheesesmithing/anchorbound_plate_legs": "锚定腿甲",
-        "/actions/cheesesmithing/maelstrom_plate_legs": "怒涛腿甲",
-        "/actions/cheesesmithing/griffin_bulwark": "狮鹫重盾",
-        "/actions/cheesesmithing/furious_spear": "狂怒长枪",
-        "/actions/cheesesmithing/chaotic_flail": "混沌连枷",
-        "/actions/cheesesmithing/regal_sword": "君王之剑",
-        "/actions/cheesesmithing/anchorbound_plate_body": "锚定胸甲",
-        "/actions/cheesesmithing/maelstrom_plate_body": "怒涛胸甲",
-        "/actions/cheesesmithing/pathbreaker_boots_refined": "开路者靴 ★",
-        "/actions/cheesesmithing/dodocamel_gauntlets_refined": "渡渡驼护手 ★",
-        "/actions/cheesesmithing/corsair_helmet_refined": "掠夺者头盔 ★",
-        "/actions/cheesesmithing/knights_aegis_refined": "骑士盾 ★",
-        "/actions/cheesesmithing/anchorbound_plate_legs_refined": "锚定腿甲 ★",
-        "/actions/cheesesmithing/maelstrom_plate_legs_refined": "怒涛腿甲 ★",
-        "/actions/cheesesmithing/griffin_bulwark_refined": "狮鹫重盾 ★",
-        "/actions/cheesesmithing/furious_spear_refined": "狂怒长枪 ★",
-        "/actions/cheesesmithing/chaotic_flail_refined": "混沌连枷 ★",
-        "/actions/cheesesmithing/regal_sword_refined": "君王之剑 ★",
-        "/actions/cheesesmithing/anchorbound_plate_body_refined": "锚定胸甲 ★",
-        "/actions/cheesesmithing/maelstrom_plate_body_refined": "怒涛胸甲 ★",
-        "/actions/crafting/lumber": "木板",
-        "/actions/crafting/wooden_crossbow": "木弩",
-        "/actions/crafting/wooden_water_staff": "木制水法杖",
-        "/actions/crafting/basic_task_badge": "基础任务徽章",
-        "/actions/crafting/advanced_task_badge": "高级任务徽章",
-        "/actions/crafting/expert_task_badge": "专家任务徽章",
-        "/actions/crafting/wooden_shield": "木盾",
-        "/actions/crafting/wooden_nature_staff": "木制自然法杖",
-        "/actions/crafting/wooden_bow": "木弓",
-        "/actions/crafting/wooden_fire_staff": "木制火法杖",
-        "/actions/crafting/birch_lumber": "白桦木板",
-        "/actions/crafting/birch_crossbow": "桦木弩",
-        "/actions/crafting/birch_water_staff": "桦木水法杖",
-        "/actions/crafting/crushed_pearl": "珍珠碎片",
-        "/actions/crafting/birch_shield": "桦木盾",
-        "/actions/crafting/birch_nature_staff": "桦木自然法杖",
-        "/actions/crafting/birch_bow": "桦木弓",
-        "/actions/crafting/ring_of_gathering": "采集戒指",
-        "/actions/crafting/birch_fire_staff": "桦木火法杖",
-        "/actions/crafting/earrings_of_gathering": "采集耳环",
-        "/actions/crafting/cedar_lumber": "雪松木板",
-        "/actions/crafting/cedar_crossbow": "雪松弩",
-        "/actions/crafting/cedar_water_staff": "雪松水法杖",
-        "/actions/crafting/basic_milking_charm": "基础挤奶护符",
-        "/actions/crafting/basic_foraging_charm": "基础采摘护符",
-        "/actions/crafting/basic_woodcutting_charm": "基础伐木护符",
-        "/actions/crafting/basic_cheesesmithing_charm": "基础奶酪锻造护符",
-        "/actions/crafting/basic_crafting_charm": "基础制作护符",
-        "/actions/crafting/basic_tailoring_charm": "基础缝纫护符",
-        "/actions/crafting/basic_cooking_charm": "基础烹饪护符",
-        "/actions/crafting/basic_brewing_charm": "基础冲泡护符",
-        "/actions/crafting/basic_alchemy_charm": "基础炼金护符",
-        "/actions/crafting/basic_enhancing_charm": "基础强化护符",
-        "/actions/crafting/basic_torch": "基础火把",
-        "/actions/crafting/cedar_shield": "雪松盾",
-        "/actions/crafting/cedar_nature_staff": "雪松自然法杖",
-        "/actions/crafting/cedar_bow": "雪松弓",
-        "/actions/crafting/crushed_amber": "琥珀碎片",
-        "/actions/crafting/cedar_fire_staff": "雪松火法杖",
-        "/actions/crafting/ring_of_essence_find": "精华发现戒指",
-        "/actions/crafting/earrings_of_essence_find": "精华发现耳环",
-        "/actions/crafting/necklace_of_efficiency": "效率项链",
-        "/actions/crafting/purpleheart_lumber": "紫心木板",
-        "/actions/crafting/purpleheart_crossbow": "紫心弩",
-        "/actions/crafting/purpleheart_water_staff": "紫心水法杖",
-        "/actions/crafting/purpleheart_shield": "紫心盾",
-        "/actions/crafting/purpleheart_nature_staff": "紫心自然法杖",
-        "/actions/crafting/purpleheart_bow": "紫心弓",
-        "/actions/crafting/advanced_milking_charm": "高级挤奶护符",
-        "/actions/crafting/advanced_foraging_charm": "高级采摘护符",
-        "/actions/crafting/advanced_woodcutting_charm": "高级伐木护符",
-        "/actions/crafting/advanced_cheesesmithing_charm": "高级奶酪锻造护符",
-        "/actions/crafting/advanced_crafting_charm": "高级制作护符",
-        "/actions/crafting/advanced_tailoring_charm": "高级缝纫护符",
-        "/actions/crafting/advanced_cooking_charm": "高级烹饪护符",
-        "/actions/crafting/advanced_brewing_charm": "高级冲泡护符",
-        "/actions/crafting/advanced_alchemy_charm": "高级炼金护符",
-        "/actions/crafting/advanced_enhancing_charm": "高级强化护符",
-        "/actions/crafting/advanced_stamina_charm": "高级耐力护符",
-        "/actions/crafting/advanced_intelligence_charm": "高级智力护符",
-        "/actions/crafting/advanced_attack_charm": "高级攻击护符",
-        "/actions/crafting/advanced_defense_charm": "高级防御护符",
-        "/actions/crafting/advanced_melee_charm": "高级近战护符",
-        "/actions/crafting/advanced_ranged_charm": "高级远程护符",
-        "/actions/crafting/advanced_magic_charm": "高级魔法护符",
-        "/actions/crafting/crushed_garnet": "石榴石碎片",
-        "/actions/crafting/crushed_jade": "翡翠碎片",
-        "/actions/crafting/crushed_amethyst": "紫水晶碎片",
-        "/actions/crafting/catalyst_of_coinification": "点金催化剂",
-        "/actions/crafting/treant_shield": "树人盾",
-        "/actions/crafting/purpleheart_fire_staff": "紫心火法杖",
-        "/actions/crafting/ring_of_regeneration": "恢复戒指",
-        "/actions/crafting/earrings_of_regeneration": "恢复耳环",
-        "/actions/crafting/fighter_necklace": "战士项链",
-        "/actions/crafting/ginkgo_lumber": "银杏木板",
-        "/actions/crafting/ginkgo_crossbow": "银杏弩",
-        "/actions/crafting/ginkgo_water_staff": "银杏水法杖",
-        "/actions/crafting/ring_of_armor": "护甲戒指",
-        "/actions/crafting/catalyst_of_decomposition": "分解催化剂",
-        "/actions/crafting/advanced_torch": "进阶火把",
-        "/actions/crafting/ginkgo_shield": "银杏盾",
-        "/actions/crafting/earrings_of_armor": "护甲耳环",
-        "/actions/crafting/ginkgo_nature_staff": "银杏自然法杖",
-        "/actions/crafting/ranger_necklace": "射手项链",
-        "/actions/crafting/ginkgo_bow": "银杏弓",
-        "/actions/crafting/ring_of_resistance": "抗性戒指",
-        "/actions/crafting/crushed_moonstone": "月亮石碎片",
-        "/actions/crafting/ginkgo_fire_staff": "银杏火法杖",
-        "/actions/crafting/earrings_of_resistance": "抗性耳环",
-        "/actions/crafting/wizard_necklace": "巫师项链",
-        "/actions/crafting/ring_of_rare_find": "稀有发现戒指",
-        "/actions/crafting/expert_milking_charm": "专家挤奶护符",
-        "/actions/crafting/expert_foraging_charm": "专家采摘护符",
-        "/actions/crafting/expert_woodcutting_charm": "专家伐木护符",
-        "/actions/crafting/expert_cheesesmithing_charm": "专家奶酪锻造护符",
-        "/actions/crafting/expert_crafting_charm": "专家制作护符",
-        "/actions/crafting/expert_tailoring_charm": "专家缝纫护符",
-        "/actions/crafting/expert_cooking_charm": "专家烹饪护符",
-        "/actions/crafting/expert_brewing_charm": "专家冲泡护符",
-        "/actions/crafting/expert_alchemy_charm": "专家炼金护符",
-        "/actions/crafting/expert_enhancing_charm": "专家强化护符",
-        "/actions/crafting/expert_stamina_charm": "专家耐力护符",
-        "/actions/crafting/expert_intelligence_charm": "专家智力护符",
-        "/actions/crafting/expert_attack_charm": "专家攻击护符",
-        "/actions/crafting/expert_defense_charm": "专家防御护符",
-        "/actions/crafting/expert_melee_charm": "专家近战护符",
-        "/actions/crafting/expert_ranged_charm": "专家远程护符",
-        "/actions/crafting/expert_magic_charm": "专家魔法护符",
-        "/actions/crafting/catalyst_of_transmutation": "转化催化剂",
-        "/actions/crafting/earrings_of_rare_find": "稀有发现耳环",
-        "/actions/crafting/necklace_of_wisdom": "经验项链",
-        "/actions/crafting/redwood_lumber": "红杉木板",
-        "/actions/crafting/redwood_crossbow": "红杉弩",
-        "/actions/crafting/redwood_water_staff": "红杉水法杖",
-        "/actions/crafting/redwood_shield": "红杉盾",
-        "/actions/crafting/redwood_nature_staff": "红杉自然法杖",
-        "/actions/crafting/redwood_bow": "红杉弓",
-        "/actions/crafting/crushed_sunstone": "太阳石碎片",
-        "/actions/crafting/chimerical_entry_key": "奇幻钥匙",
-        "/actions/crafting/chimerical_chest_key": "奇幻宝箱钥匙",
-        "/actions/crafting/eye_watch": "掌上监工",
-        "/actions/crafting/watchful_relic": "警戒遗物",
-        "/actions/crafting/redwood_fire_staff": "红杉火法杖",
-        "/actions/crafting/ring_of_critical_strike": "暴击戒指",
-        "/actions/crafting/mirror_of_protection": "保护之镜",
-        "/actions/crafting/earrings_of_critical_strike": "暴击耳环",
-        "/actions/crafting/necklace_of_speed": "速度项链",
-        "/actions/crafting/arcane_lumber": "神秘木板",
-        "/actions/crafting/arcane_crossbow": "神秘弩",
-        "/actions/crafting/arcane_water_staff": "神秘水法杖",
-        "/actions/crafting/master_milking_charm": "大师挤奶护符",
-        "/actions/crafting/master_foraging_charm": "大师采摘护符",
-        "/actions/crafting/master_woodcutting_charm": "大师伐木护符",
-        "/actions/crafting/master_cheesesmithing_charm": "大师奶酪锻造护符",
-        "/actions/crafting/master_crafting_charm": "大师制作护符",
-        "/actions/crafting/master_tailoring_charm": "大师缝纫护符",
-        "/actions/crafting/master_cooking_charm": "大师烹饪护符",
-        "/actions/crafting/master_brewing_charm": "大师冲泡护符",
-        "/actions/crafting/master_alchemy_charm": "大师炼金护符",
-        "/actions/crafting/master_enhancing_charm": "大师强化护符",
-        "/actions/crafting/master_stamina_charm": "大师耐力护符",
-        "/actions/crafting/master_intelligence_charm": "大师智力护符",
-        "/actions/crafting/master_attack_charm": "大师攻击护符",
-        "/actions/crafting/master_defense_charm": "大师防御护符",
-        "/actions/crafting/master_melee_charm": "大师近战护符",
-        "/actions/crafting/master_ranged_charm": "大师远程护符",
-        "/actions/crafting/master_magic_charm": "大师魔法护符",
-        "/actions/crafting/sinister_entry_key": "阴森钥匙",
-        "/actions/crafting/sinister_chest_key": "阴森宝箱钥匙",
-        "/actions/crafting/expert_torch": "专家火把",
-        "/actions/crafting/arcane_shield": "神秘盾",
-        "/actions/crafting/arcane_nature_staff": "神秘自然法杖",
-        "/actions/crafting/manticore_shield": "蝎狮盾",
-        "/actions/crafting/arcane_bow": "神秘弓",
-        "/actions/crafting/enchanted_entry_key": "秘法钥匙",
-        "/actions/crafting/enchanted_chest_key": "秘法宝箱钥匙",
-        "/actions/crafting/pirate_entry_key": "海盗钥匙",
-        "/actions/crafting/pirate_chest_key": "海盗宝箱钥匙",
-        "/actions/crafting/arcane_fire_staff": "神秘火法杖",
-        "/actions/crafting/vampiric_bow": "吸血弓",
-        "/actions/crafting/soul_hunter_crossbow": "灵魂猎手弩",
-        "/actions/crafting/frost_staff": "冰霜法杖",
-        "/actions/crafting/infernal_battlestaff": "炼狱法杖",
-        "/actions/crafting/jackalope_staff": "鹿角兔之杖",
-        "/actions/crafting/philosophers_ring": "贤者戒指",
-        "/actions/crafting/crushed_philosophers_stone": "贤者之石碎片",
-        "/actions/crafting/philosophers_earrings": "贤者耳环",
-        "/actions/crafting/philosophers_necklace": "贤者项链",
-        "/actions/crafting/bishops_codex": "主教法典",
-        "/actions/crafting/cursed_bow": "咒怨之弓",
-        "/actions/crafting/sundering_crossbow": "裂空之弩",
-        "/actions/crafting/rippling_trident": "涟漪三叉戟",
-        "/actions/crafting/blooming_trident": "绽放三叉戟",
-        "/actions/crafting/blazing_trident": "炽焰三叉戟",
-        "/actions/crafting/grandmaster_milking_charm": "宗师挤奶护符",
-        "/actions/crafting/grandmaster_foraging_charm": "宗师采摘护符",
-        "/actions/crafting/grandmaster_woodcutting_charm": "宗师伐木护符",
-        "/actions/crafting/grandmaster_cheesesmithing_charm": "宗师奶酪锻造护符",
-        "/actions/crafting/grandmaster_crafting_charm": "宗师制作护符",
-        "/actions/crafting/grandmaster_tailoring_charm": "宗师缝纫护符",
-        "/actions/crafting/grandmaster_cooking_charm": "宗师烹饪护符",
-        "/actions/crafting/grandmaster_brewing_charm": "宗师冲泡护符",
-        "/actions/crafting/grandmaster_alchemy_charm": "宗师炼金护符",
-        "/actions/crafting/grandmaster_enhancing_charm": "宗师强化护符",
-        "/actions/crafting/grandmaster_stamina_charm": "宗师耐力护符",
-        "/actions/crafting/grandmaster_intelligence_charm": "宗师智力护符",
-        "/actions/crafting/grandmaster_attack_charm": "宗师攻击护符",
-        "/actions/crafting/grandmaster_defense_charm": "宗师防御护符",
-        "/actions/crafting/grandmaster_melee_charm": "宗师近战护符",
-        "/actions/crafting/grandmaster_ranged_charm": "宗师远程护符",
-        "/actions/crafting/grandmaster_magic_charm": "宗师魔法护符",
-        "/actions/crafting/philosophers_mirror": "贤者之镜",
-        "/actions/crafting/bishops_codex_refined": "主教法典 ★",
-        "/actions/crafting/cursed_bow_refined": "咒怨之弓 ★",
-        "/actions/crafting/sundering_crossbow_refined": "裂空之弩 ★",
-        "/actions/crafting/rippling_trident_refined": "涟漪三叉戟 ★",
-        "/actions/crafting/blooming_trident_refined": "绽放三叉戟 ★",
-        "/actions/crafting/blazing_trident_refined": "炽焰三叉戟 ★",
-        "/actions/tailoring/rough_leather": "粗糙皮革",
-        "/actions/tailoring/cotton_fabric": "棉花布料",
-        "/actions/tailoring/rough_boots": "粗糙靴",
-        "/actions/tailoring/cotton_boots": "棉靴",
-        "/actions/tailoring/rough_bracers": "粗糙护腕",
-        "/actions/tailoring/cotton_gloves": "棉手套",
-        "/actions/tailoring/small_pouch": "小袋子",
-        "/actions/tailoring/rough_hood": "粗糙兜帽",
-        "/actions/tailoring/cotton_hat": "棉帽",
-        "/actions/tailoring/rough_chaps": "粗糙皮裤",
-        "/actions/tailoring/cotton_robe_bottoms": "棉袍裙",
-        "/actions/tailoring/rough_tunic": "粗糙皮衣",
-        "/actions/tailoring/cotton_robe_top": "棉袍服",
-        "/actions/tailoring/reptile_leather": "爬行动物皮革",
-        "/actions/tailoring/linen_fabric": "亚麻布料",
-        "/actions/tailoring/reptile_boots": "爬行动物靴",
-        "/actions/tailoring/linen_boots": "亚麻靴",
-        "/actions/tailoring/reptile_bracers": "爬行动物护腕",
-        "/actions/tailoring/linen_gloves": "亚麻手套",
-        "/actions/tailoring/basic_shroud": "基础斗篷",
-        "/actions/tailoring/reptile_hood": "爬行动物兜帽",
-        "/actions/tailoring/linen_hat": "亚麻帽",
-        "/actions/tailoring/reptile_chaps": "爬行动物皮裤",
-        "/actions/tailoring/linen_robe_bottoms": "亚麻袍裙",
-        "/actions/tailoring/medium_pouch": "中袋子",
-        "/actions/tailoring/reptile_tunic": "爬行动物皮衣",
-        "/actions/tailoring/linen_robe_top": "亚麻袍服",
-        "/actions/tailoring/shoebill_shoes": "鲸头鹳鞋",
-        "/actions/tailoring/gobo_leather": "哥布林皮革",
-        "/actions/tailoring/bamboo_fabric": "竹子布料",
-        "/actions/tailoring/gobo_boots": "哥布林靴",
-        "/actions/tailoring/bamboo_boots": "竹靴",
-        "/actions/tailoring/gobo_bracers": "哥布林护腕",
-        "/actions/tailoring/bamboo_gloves": "竹手套",
-        "/actions/tailoring/gobo_hood": "哥布林兜帽",
-        "/actions/tailoring/bamboo_hat": "竹帽",
-        "/actions/tailoring/gobo_chaps": "哥布林皮裤",
-        "/actions/tailoring/bamboo_robe_bottoms": "竹袍裙",
-        "/actions/tailoring/large_pouch": "大袋子",
-        "/actions/tailoring/gobo_tunic": "哥布林皮衣",
-        "/actions/tailoring/bamboo_robe_top": "竹袍服",
-        "/actions/tailoring/marine_tunic": "海洋皮衣",
-        "/actions/tailoring/marine_chaps": "航海皮裤",
-        "/actions/tailoring/icy_robe_top": "冰霜袍服",
-        "/actions/tailoring/icy_robe_bottoms": "冰霜袍裙",
-        "/actions/tailoring/flaming_robe_top": "烈焰袍服",
-        "/actions/tailoring/flaming_robe_bottoms": "烈焰袍裙",
-        "/actions/tailoring/advanced_shroud": "进阶斗篷",
-        "/actions/tailoring/beast_leather": "野兽皮革",
-        "/actions/tailoring/silk_fabric": "丝绸",
-        "/actions/tailoring/beast_boots": "野兽靴",
-        "/actions/tailoring/silk_boots": "丝靴",
-        "/actions/tailoring/beast_bracers": "野兽护腕",
-        "/actions/tailoring/silk_gloves": "丝手套",
-        "/actions/tailoring/collectors_boots": "收藏家靴",
-        "/actions/tailoring/sighted_bracers": "瞄准护腕",
-        "/actions/tailoring/beast_hood": "野兽兜帽",
-        "/actions/tailoring/silk_hat": "丝帽",
-        "/actions/tailoring/beast_chaps": "野兽皮裤",
-        "/actions/tailoring/silk_robe_bottoms": "丝绸袍裙",
-        "/actions/tailoring/centaur_boots": "半人马靴",
-        "/actions/tailoring/sorcerer_boots": "巫师靴",
-        "/actions/tailoring/giant_pouch": "巨大袋子",
-        "/actions/tailoring/beast_tunic": "野兽皮衣",
-        "/actions/tailoring/silk_robe_top": "丝绸袍服",
-        "/actions/tailoring/red_culinary_hat": "红色厨师帽",
-        "/actions/tailoring/luna_robe_top": "月神袍服",
-        "/actions/tailoring/luna_robe_bottoms": "月神袍裙",
-        "/actions/tailoring/umbral_leather": "暗影皮革",
-        "/actions/tailoring/radiant_fabric": "光辉布料",
-        "/actions/tailoring/umbral_boots": "暗影靴",
-        "/actions/tailoring/radiant_boots": "光辉靴",
-        "/actions/tailoring/umbral_bracers": "暗影护腕",
-        "/actions/tailoring/radiant_gloves": "光辉手套",
-        "/actions/tailoring/enchanted_gloves": "附魔手套",
-        "/actions/tailoring/fluffy_red_hat": "蓬松红帽子",
-        "/actions/tailoring/chrono_gloves": "时空手套",
-        "/actions/tailoring/expert_shroud": "专家斗篷",
-        "/actions/tailoring/umbral_hood": "暗影兜帽",
-        "/actions/tailoring/radiant_hat": "光辉帽",
-        "/actions/tailoring/umbral_chaps": "暗影皮裤",
-        "/actions/tailoring/radiant_robe_bottoms": "光辉袍裙",
-        "/actions/tailoring/umbral_tunic": "暗影皮衣",
-        "/actions/tailoring/radiant_robe_top": "光辉袍服",
-        "/actions/tailoring/revenant_chaps": "亡灵皮裤",
-        "/actions/tailoring/griffin_chaps": "狮鹫皮裤",
-        "/actions/tailoring/dairyhands_top": "挤奶工上衣",
-        "/actions/tailoring/dairyhands_bottoms": "挤奶工下装",
-        "/actions/tailoring/foragers_top": "采摘者上衣",
-        "/actions/tailoring/foragers_bottoms": "采摘者下装",
-        "/actions/tailoring/lumberjacks_top": "伐木工上衣",
-        "/actions/tailoring/lumberjacks_bottoms": "伐木工下装",
-        "/actions/tailoring/cheesemakers_top": "奶酪师上衣",
-        "/actions/tailoring/cheesemakers_bottoms": "奶酪师下装",
-        "/actions/tailoring/crafters_top": "工匠上衣",
-        "/actions/tailoring/crafters_bottoms": "工匠下装",
-        "/actions/tailoring/tailors_top": "裁缝上衣",
-        "/actions/tailoring/tailors_bottoms": "裁缝下装",
-        "/actions/tailoring/chefs_top": "厨师上衣",
-        "/actions/tailoring/chefs_bottoms": "厨师下装",
-        "/actions/tailoring/brewers_top": "饮品师上衣",
-        "/actions/tailoring/brewers_bottoms": "饮品师下装",
-        "/actions/tailoring/alchemists_top": "炼金师上衣",
-        "/actions/tailoring/alchemists_bottoms": "炼金师下装",
-        "/actions/tailoring/enhancers_top": "强化师上衣",
-        "/actions/tailoring/enhancers_bottoms": "强化师下装",
-        "/actions/tailoring/revenant_tunic": "亡灵皮衣",
-        "/actions/tailoring/griffin_tunic": "狮鹫皮衣",
-        "/actions/tailoring/gluttonous_pouch": "贪食之袋",
-        "/actions/tailoring/guzzling_pouch": "暴饮之囊",
-        "/actions/tailoring/pathfinder_boots": "探路者靴",
-        "/actions/tailoring/pathseeker_boots": "寻路者靴",
-        "/actions/tailoring/marksman_bracers": "神射护腕",
-        "/actions/tailoring/acrobatic_hood": "杂技师兜帽",
-        "/actions/tailoring/magicians_hat": "魔术师帽",
-        "/actions/tailoring/kraken_chaps": "克拉肯皮裤",
-        "/actions/tailoring/royal_water_robe_bottoms": "皇家水系袍裙",
-        "/actions/tailoring/royal_nature_robe_bottoms": "皇家自然系袍裙",
-        "/actions/tailoring/royal_fire_robe_bottoms": "皇家火系袍裙",
-        "/actions/tailoring/kraken_tunic": "克拉肯皮衣",
-        "/actions/tailoring/royal_water_robe_top": "皇家水系袍服",
-        "/actions/tailoring/royal_nature_robe_top": "皇家自然系袍服",
-        "/actions/tailoring/royal_fire_robe_top": "皇家火系袍服",
-        "/actions/tailoring/gatherer_cape_refined": "采集者披风 ★",
-        "/actions/tailoring/artificer_cape_refined": "工匠披风 ★",
-        "/actions/tailoring/culinary_cape_refined": "厨师披风 ★",
-        "/actions/tailoring/chance_cape_refined": "机缘披风 ★",
-        "/actions/tailoring/chimerical_quiver_refined": "奇幻箭袋 ★",
-        "/actions/tailoring/sinister_cape_refined": "阴森披风 ★",
-        "/actions/tailoring/enchanted_cloak_refined": "秘法披风 ★",
-        "/actions/tailoring/pathfinder_boots_refined": "探路者靴 ★",
-        "/actions/tailoring/pathseeker_boots_refined": "寻路者靴 ★",
-        "/actions/tailoring/marksman_bracers_refined": "神射护腕 ★",
-        "/actions/tailoring/acrobatic_hood_refined": "杂技师兜帽 ★",
-        "/actions/tailoring/magicians_hat_refined": "魔术师帽 ★",
-        "/actions/tailoring/kraken_chaps_refined": "克拉肯皮裤 ★",
-        "/actions/tailoring/royal_water_robe_bottoms_refined": "皇家水系袍裙 ★",
-        "/actions/tailoring/royal_nature_robe_bottoms_refined": "皇家自然系袍裙 ★",
-        "/actions/tailoring/royal_fire_robe_bottoms_refined": "皇家火系袍裙 ★",
-        "/actions/tailoring/kraken_tunic_refined": "克拉肯皮衣 ★",
-        "/actions/tailoring/royal_water_robe_top_refined": "皇家水系袍服 ★",
-        "/actions/tailoring/royal_nature_robe_top_refined": "皇家自然系袍服 ★",
-        "/actions/tailoring/royal_fire_robe_top_refined": "皇家火系袍服 ★",
-        "/actions/cooking/donut": "甜甜圈",
-        "/actions/cooking/cupcake": "纸杯蛋糕",
-        "/actions/cooking/gummy": "软糖",
-        "/actions/cooking/yogurt": "酸奶",
-        "/actions/cooking/blueberry_donut": "蓝莓甜甜圈",
-        "/actions/cooking/blueberry_cake": "蓝莓蛋糕",
-        "/actions/cooking/apple_gummy": "苹果软糖",
-        "/actions/cooking/apple_yogurt": "苹果酸奶",
-        "/actions/cooking/blackberry_donut": "黑莓甜甜圈",
-        "/actions/cooking/blackberry_cake": "黑莓蛋糕",
-        "/actions/cooking/orange_gummy": "橙子软糖",
-        "/actions/cooking/orange_yogurt": "橙子酸奶",
-        "/actions/cooking/basic_food_crate": "基础食物箱",
-        "/actions/cooking/strawberry_donut": "草莓甜甜圈",
-        "/actions/cooking/strawberry_cake": "草莓蛋糕",
-        "/actions/cooking/plum_gummy": "李子软糖",
-        "/actions/cooking/plum_yogurt": "李子酸奶",
-        "/actions/cooking/mooberry_donut": "哞莓甜甜圈",
-        "/actions/cooking/mooberry_cake": "哞莓蛋糕",
-        "/actions/cooking/peach_gummy": "桃子软糖",
-        "/actions/cooking/peach_yogurt": "桃子酸奶",
-        "/actions/cooking/advanced_food_crate": "进阶食物箱",
-        "/actions/cooking/marsberry_donut": "火星莓甜甜圈",
-        "/actions/cooking/marsberry_cake": "火星莓蛋糕",
-        "/actions/cooking/dragon_fruit_gummy": "火龙果软糖",
-        "/actions/cooking/dragon_fruit_yogurt": "火龙果酸奶",
-        "/actions/cooking/spaceberry_donut": "太空莓甜甜圈",
-        "/actions/cooking/spaceberry_cake": "太空莓蛋糕",
-        "/actions/cooking/star_fruit_gummy": "杨桃软糖",
-        "/actions/cooking/star_fruit_yogurt": "杨桃酸奶",
-        "/actions/cooking/expert_food_crate": "专家食物箱",
-        "/actions/brewing/milking_tea": "挤奶茶",
-        "/actions/brewing/stamina_coffee": "耐力咖啡",
-        "/actions/brewing/foraging_tea": "采摘茶",
-        "/actions/brewing/intelligence_coffee": "智力咖啡",
-        "/actions/brewing/gathering_tea": "采集茶",
-        "/actions/brewing/woodcutting_tea": "伐木茶",
-        "/actions/brewing/cooking_tea": "烹饪茶",
-        "/actions/brewing/defense_coffee": "防御咖啡",
-        "/actions/brewing/brewing_tea": "冲泡茶",
-        "/actions/brewing/attack_coffee": "攻击咖啡",
-        "/actions/brewing/gourmet_tea": "美食茶",
-        "/actions/brewing/alchemy_tea": "炼金茶",
-        "/actions/brewing/enhancing_tea": "强化茶",
-        "/actions/brewing/cheesesmithing_tea": "奶酪锻造茶",
-        "/actions/brewing/melee_coffee": "近战咖啡",
-        "/actions/brewing/basic_tea_crate": "基础茶叶箱",
-        "/actions/brewing/basic_coffee_crate": "基础咖啡箱",
-        "/actions/brewing/crafting_tea": "制作茶",
-        "/actions/brewing/ranged_coffee": "远程咖啡",
-        "/actions/brewing/wisdom_tea": "经验茶",
-        "/actions/brewing/wisdom_coffee": "经验咖啡",
-        "/actions/brewing/tailoring_tea": "缝纫茶",
-        "/actions/brewing/magic_coffee": "魔法咖啡",
-        "/actions/brewing/super_milking_tea": "超级挤奶茶",
-        "/actions/brewing/super_stamina_coffee": "超级耐力咖啡",
-        "/actions/brewing/super_foraging_tea": "超级采摘茶",
-        "/actions/brewing/super_intelligence_coffee": "超级智力咖啡",
-        "/actions/brewing/processing_tea": "加工茶",
-        "/actions/brewing/lucky_coffee": "幸运咖啡",
-        "/actions/brewing/super_woodcutting_tea": "超级伐木茶",
-        "/actions/brewing/super_cooking_tea": "超级烹饪茶",
-        "/actions/brewing/super_defense_coffee": "超级防御咖啡",
-        "/actions/brewing/advanced_tea_crate": "进阶茶叶箱",
-        "/actions/brewing/advanced_coffee_crate": "进阶咖啡箱",
-        "/actions/brewing/super_brewing_tea": "超级冲泡茶",
-        "/actions/brewing/ultra_milking_tea": "究极挤奶茶",
-        "/actions/brewing/super_attack_coffee": "超级攻击咖啡",
-        "/actions/brewing/ultra_stamina_coffee": "究极耐力咖啡",
-        "/actions/brewing/efficiency_tea": "效率茶",
-        "/actions/brewing/swiftness_coffee": "迅捷咖啡",
-        "/actions/brewing/super_alchemy_tea": "超级炼金茶",
-        "/actions/brewing/super_enhancing_tea": "超级强化茶",
-        "/actions/brewing/ultra_foraging_tea": "究极采摘茶",
-        "/actions/brewing/ultra_intelligence_coffee": "究极智力咖啡",
-        "/actions/brewing/channeling_coffee": "吟唱咖啡",
-        "/actions/brewing/super_cheesesmithing_tea": "超级奶酪锻造茶",
-        "/actions/brewing/ultra_woodcutting_tea": "究极伐木茶",
-        "/actions/brewing/super_melee_coffee": "超级近战咖啡",
-        "/actions/brewing/artisan_tea": "工匠茶",
-        "/actions/brewing/super_crafting_tea": "超级制作茶",
-        "/actions/brewing/ultra_cooking_tea": "究极烹饪茶",
-        "/actions/brewing/super_ranged_coffee": "超级远程咖啡",
-        "/actions/brewing/ultra_defense_coffee": "究极防御咖啡",
-        "/actions/brewing/catalytic_tea": "催化茶",
-        "/actions/brewing/critical_coffee": "暴击咖啡",
-        "/actions/brewing/super_tailoring_tea": "超级缝纫茶",
-        "/actions/brewing/ultra_brewing_tea": "究极冲泡茶",
-        "/actions/brewing/super_magic_coffee": "超级魔法咖啡",
-        "/actions/brewing/ultra_attack_coffee": "究极攻击咖啡",
-        "/actions/brewing/blessed_tea": "福气茶",
-        "/actions/brewing/ultra_alchemy_tea": "究极炼金茶",
-        "/actions/brewing/ultra_enhancing_tea": "究极强化茶",
-        "/actions/brewing/expert_tea_crate": "专家茶叶箱",
-        "/actions/brewing/expert_coffee_crate": "专家咖啡箱",
-        "/actions/brewing/ultra_cheesesmithing_tea": "究极奶酪锻造茶",
-        "/actions/brewing/ultra_melee_coffee": "究极近战咖啡",
-        "/actions/brewing/ultra_crafting_tea": "究极制作茶",
-        "/actions/brewing/ultra_ranged_coffee": "究极远程咖啡",
-        "/actions/brewing/ultra_tailoring_tea": "究极缝纫茶",
-        "/actions/brewing/ultra_magic_coffee": "究极魔法咖啡",
-        "/actions/alchemy/coinify": "点金",
-        "/actions/alchemy/transmute": "转化",
-        "/actions/alchemy/decompose": "分解",
-        "/actions/alchemy/unrefine": "解精炼",
-        "/actions/enhancing/enhance": "强化",
-        "/actions/combat/fly": "苍蝇",
-        "/actions/combat/rat": "杰瑞",
-        "/actions/combat/skunk": "臭鼬",
-        "/actions/combat/porcupine": "豪猪",
-        "/actions/combat/slimy": "史莱姆",
-        "/actions/combat/smelly_planet": "臭臭星球",
-        "/actions/combat/frog": "青蛙",
-        "/actions/combat/snake": "蛇",
-        "/actions/combat/swampy": "沼泽虫",
-        "/actions/combat/alligator": "夏洛克",
-        "/actions/combat/swamp_planet": "沼泽星球",
-        "/actions/combat/sea_snail": "蜗牛",
-        "/actions/combat/crab": "螃蟹",
-        "/actions/combat/aquahorse": "水马",
-        "/actions/combat/nom_nom": "咬咬鱼",
-        "/actions/combat/turtle": "忍者龟",
-        "/actions/combat/aqua_planet": "海洋星球",
-        "/actions/combat/jungle_sprite": "丛林精灵",
-        "/actions/combat/myconid": "蘑菇人",
-        "/actions/combat/treant": "树人",
-        "/actions/combat/centaur_archer": "半人马弓箭手",
-        "/actions/combat/jungle_planet": "丛林星球",
-        "/actions/combat/gobo_stabby": "刺刺",
-        "/actions/combat/gobo_slashy": "砍砍",
-        "/actions/combat/gobo_smashy": "锤锤",
-        "/actions/combat/gobo_shooty": "咻咻",
-        "/actions/combat/gobo_boomy": "轰轰",
-        "/actions/combat/gobo_planet": "哥布林星球",
-        "/actions/combat/eye": "独眼",
-        "/actions/combat/eyes": "叠眼",
-        "/actions/combat/veyes": "复眼",
-        "/actions/combat/planet_of_the_eyes": "眼球星球",
-        "/actions/combat/novice_sorcerer": "新手巫师",
-        "/actions/combat/ice_sorcerer": "冰霜巫师",
-        "/actions/combat/flame_sorcerer": "火焰巫师",
-        "/actions/combat/elementalist": "元素法师",
-        "/actions/combat/sorcerers_tower": "巫师之塔",
-        "/actions/combat/gummy_bear": "软糖熊",
-        "/actions/combat/panda": "熊猫",
-        "/actions/combat/black_bear": "黑熊",
-        "/actions/combat/grizzly_bear": "棕熊",
-        "/actions/combat/polar_bear": "北极熊",
-        "/actions/combat/bear_with_it": "熊熊星球",
-        "/actions/combat/magnetic_golem": "磁力魔像",
-        "/actions/combat/stalactite_golem": "钟乳石魔像",
-        "/actions/combat/granite_golem": "花岗岩魔像",
-        "/actions/combat/golem_cave": "魔像洞穴",
-        "/actions/combat/zombie": "僵尸",
-        "/actions/combat/vampire": "吸血鬼",
-        "/actions/combat/werewolf": "狼人",
-        "/actions/combat/twilight_zone": "暮光之地",
-        "/actions/combat/abyssal_imp": "深渊小鬼",
-        "/actions/combat/soul_hunter": "灵魂猎手",
-        "/actions/combat/infernal_warlock": "地狱术士",
-        "/actions/combat/infernal_abyss": "地狱深渊",
-        "/actions/combat/chimerical_den": "奇幻洞穴",
-        "/actions/combat/sinister_circus": "阴森马戏团",
-        "/actions/combat/enchanted_fortress": "秘法要塞",
-        "/actions/combat/pirate_cove": "海盗基地",
-        "/actions/labyrinth/explore": "探索迷宫",
-        "/actions/special/party_ready": "队伍准备就绪"
-      },
-      "actionCategoryNames": {
-        "/action_categories/milking/cows": "奶牛",
-        "/action_categories/foraging/farmland": "翠野农场",
-        "/action_categories/foraging/shimmering_lake": "波光湖泊",
-        "/action_categories/foraging/misty_forest": "迷雾森林",
-        "/action_categories/foraging/burble_beach": "深紫沙滩",
-        "/action_categories/foraging/silly_cow_valley": "傻牛山谷",
-        "/action_categories/foraging/olympus_mons": "奥林匹斯山",
-        "/action_categories/foraging/asteroid_belt": "小行星带",
-        "/action_categories/woodcutting/trees": "树",
-        "/action_categories/cheesesmithing/material": "材料",
-        "/action_categories/cheesesmithing/tool": "工具",
-        "/action_categories/cheesesmithing/main_hand": "主手",
-        "/action_categories/cheesesmithing/two_hand": "双手",
-        "/action_categories/cheesesmithing/off_hand": "副手",
-        "/action_categories/cheesesmithing/feet": "脚部",
-        "/action_categories/cheesesmithing/hands": "手部",
-        "/action_categories/cheesesmithing/head": "头部",
-        "/action_categories/cheesesmithing/legs": "腿部",
-        "/action_categories/cheesesmithing/body": "身体",
-        "/action_categories/cheesesmithing/labyrinth": "迷宫",
-        "/action_categories/crafting/lumber": "木板",
-        "/action_categories/crafting/crossbow": "弩",
-        "/action_categories/crafting/bow": "弓",
-        "/action_categories/crafting/staff": "法杖",
-        "/action_categories/crafting/off_hand": "副手",
-        "/action_categories/crafting/ring": "戒指",
-        "/action_categories/crafting/earrings": "耳环",
-        "/action_categories/crafting/neck": "项链",
-        "/action_categories/crafting/charm": "护符",
-        "/action_categories/crafting/trinket": "饰品",
-        "/action_categories/crafting/special": "特殊",
-        "/action_categories/crafting/labyrinth": "迷宫",
-        "/action_categories/crafting/dungeon_keys": "地下城钥匙",
-        "/action_categories/tailoring/material": "材料",
-        "/action_categories/tailoring/feet": "脚部",
-        "/action_categories/tailoring/hands": "手部",
-        "/action_categories/tailoring/head": "头部",
-        "/action_categories/tailoring/legs": "腿部",
-        "/action_categories/tailoring/body": "身体",
-        "/action_categories/tailoring/pouch": "袋子",
-        "/action_categories/tailoring/back": "背部",
-        "/action_categories/tailoring/labyrinth": "迷宫",
-        "/action_categories/cooking/instant_heal": "即时回血",
-        "/action_categories/cooking/heal_over_time": "持续回血",
-        "/action_categories/cooking/instant_mana": "即时回蓝",
-        "/action_categories/cooking/mana_over_time": "持续回蓝",
-        "/action_categories/cooking/labyrinth": "迷宫",
-        "/action_categories/brewing/tea": "茶",
-        "/action_categories/brewing/coffee": "咖啡",
-        "/action_categories/brewing/labyrinth": "迷宫",
-        "/action_categories/alchemy/alchemy": "炼金",
-        "/action_categories/enhancing/enhance": "强化",
-        "/action_categories/combat/smelly_planet": "臭臭星球",
-        "/action_categories/combat/swamp_planet": "沼泽星球",
-        "/action_categories/combat/aqua_planet": "海洋星球",
-        "/action_categories/combat/jungle_planet": "丛林星球",
-        "/action_categories/combat/gobo_planet": "哥布林星球",
-        "/action_categories/combat/planet_of_the_eyes": "眼球星球",
-        "/action_categories/combat/sorcerers_tower": "巫师之塔",
-        "/action_categories/combat/bear_with_it": "熊熊星球",
-        "/action_categories/combat/golem_cave": "魔像洞穴",
-        "/action_categories/combat/twilight_zone": "暮光之地",
-        "/action_categories/combat/infernal_abyss": "地狱深渊",
-        "/action_categories/combat/dungeons": "地下城",
-        "/action_categories/labyrinth/explore": "迷宫"
-      }
-    };
-
     /**
      * 新增：国际化辅助函数
      * 根据当前游戏语言设置返回对应文本
@@ -1962,7 +188,10 @@
       return globals.isZHInGameSetting ? zh : en;
     }
     function getItemName(itemHrid) {
-      if (globals.isZHInGameSetting) return ZHitemNames[itemHrid];
+      if (globals.isZHInGameSetting) {
+        if (!_translationsSynced) syncGameTranslations();
+        return ZHitemNames[itemHrid] || globals.initClientData_itemDetailMap[itemHrid]?.name || itemHrid;
+      }
       // 增加容错：如果找不到 Hrid 对应的 name，返回 Hrid 本身
       else return globals.initClientData_itemDetailMap[itemHrid]?.name || itemHrid;
     }
@@ -1983,7 +212,10 @@
           return `${t('转化', 'Transmute')}: ${getItemName(itemHrid)}`;
         }
       }
-      if (globals.isZHInGameSetting) return ZHActionNames[cleanHrid] || globals.initClientData_actionDetailMap[cleanHrid]?.name || cleanHrid;else return globals.initClientData_actionDetailMap[cleanHrid]?.name || cleanHrid;
+      if (globals.isZHInGameSetting) {
+        if (!_translationsSynced) syncGameTranslations();
+        return ZHActionNames[cleanHrid] || globals.initClientData_actionDetailMap[cleanHrid]?.name || cleanHrid;
+      } else return globals.initClientData_actionDetailMap[cleanHrid]?.name || cleanHrid;
     }
 
     // O(1) 物品名称 -> HRID 反查缓存（随 itemDetailMap 引用变更自动失效）
@@ -2166,7 +398,7 @@
       processing: 0
     }, personalBuffs = {
       processing: 0
-    }) {
+    }, abundanceRate = 0) {
       const valuationResult = {
         ask: 0,
         bid: 0
@@ -2188,11 +420,12 @@
       }
       const procRatio = Math.min(1, Math.max(0, totalProcessingRate / 100));
       const gatheringMultiplier = 1 + totalGatheringRate / 100; // 采集加成 (Gathering Quantity) 为乘法倍率加成: base * (1 + Gathering% / 100)
-
+      // 丰饶 (Abundance) 特殊词条：有 p% 几率使一次行动采集到的资源变为三倍，期望倍率 = (1 - p) * 1 + p * 3 = 1 + 2p
+      const abundanceMultiplier = 1 + 2 * Math.max(0, abundanceRate || 0) / 100;
       for (const drop of dropTable) {
         const valuation = getItemValuation(drop.itemHrid, marketJson);
         const rawBaseCount = (drop.minCount + drop.maxCount) / 2 * drop.dropRate;
-        const baseCount = rawBaseCount * gatheringMultiplier;
+        const baseCount = rawBaseCount * gatheringMultiplier * abundanceMultiplier;
         const processingAction = globals.processingMap ? globals.processingMap[drop.itemHrid] : null;
         if (processingAction && procRatio > 0) {
           const inputCount = processingAction.inputItems?.[0]?.count || 1;
@@ -2241,24 +474,189 @@
       };
     }
     const _spriteUrlCache = new Map();
+    const _usedFallbackUrls = new Set();
     const _spriteFallbacks = {
-      'misc_sprite': '/static/media/misc_sprite.6b3198dc.svg',
-      'items_sprite': '/static/media/items_sprite.9c39e2ec.svg',
-      'actions_sprite': '/static/media/actions_sprite.e6388cbc.svg'
+      'misc_sprite': '/static/media/misc_sprite.f194f31e.svg',
+      'items_sprite': '/static/media/items_sprite.98a5518f.svg',
+      'actions_sprite': '/static/media/actions_sprite.cfc3a843.svg'
     };
-    function getSpriteUrl(spriteName, iconId) {
-      const cached = _spriteUrlCache.get(spriteName);
+
+    // 游戏官方动作 -> 物品图标特例映射（与游戏原生 SkillAction 的 Vc 表一致，运行时也会自动从游戏源码合并新条目）
+    const ACTION_ICON_ITEM_OVERRIDES = {
+      '/actions/foraging/ethereal_radiant_fiber': '/items/ethereal_fiber'
+    };
+    let _assetsSynced = false;
+    let _lastAssetsSyncAttempt = 0;
+    function isSpritesSynced() {
+      return Boolean(_spriteUrlCache.get('actions_sprite')?.resolved && _spriteUrlCache.get('items_sprite')?.resolved);
+    }
+    function applyGameAssets(assets) {
+      if (!assets || typeof assets !== 'object') return false;
+      let updated = false;
       const now = Date.now();
-      // 已成功解析真实路径时永久复用缓存；未解析（兜底态）在 3 秒内不再重复扫描 DOM
-      if (cached && (cached.resolved || now - cached.checkedAt < 3000)) {
+      if (assets.sprites && typeof assets.sprites === 'object') {
+        for (const [name, url] of Object.entries(assets.sprites)) {
+          if (typeof url === 'string' && url.includes(name)) {
+            const prev = _spriteUrlCache.get(name);
+            if (!prev || !prev.resolved || prev.url !== url) {
+              _spriteUrlCache.set(name, {
+                url,
+                resolved: true,
+                checkedAt: now
+              });
+              updated = true;
+            }
+          }
+        }
+      }
+      if (assets.actionIconOverrides && typeof assets.actionIconOverrides === 'object') {
+        for (const [actionHrid, itemHrid] of Object.entries(assets.actionIconOverrides)) {
+          if (typeof actionHrid === 'string' && typeof itemHrid === 'string' && actionHrid.startsWith('/actions/') && itemHrid.startsWith('/items/')) {
+            if (ACTION_ICON_ITEM_OVERRIDES[actionHrid] !== itemHrid) {
+              ACTION_ICON_ITEM_OVERRIDES[actionHrid] = itemHrid;
+              updated = true;
+            }
+          }
+        }
+      }
+      if (isSpritesSynced()) {
+        _assetsSynced = true;
+      }
+      return updated;
+    }
+    function syncGameAssets(force = false) {
+      if (!force && _assetsSynced) return false;
+      const now = Date.now();
+      if (!force && now - _lastAssetsSyncAttempt < 1000) return false;
+      _lastAssetsSyncAttempt = now;
+      ensurePageBridge();
+      const rootEl = typeof document !== 'undefined' ? document.documentElement : null;
+
+      // 1. 优先读取桥接初始化时直接写入 dataset 的真实游戏资源表（跨隔离世界零额外开销）
+      if (rootEl?.dataset?.mwiProfit2Assets) {
+        try {
+          const parsed = JSON.parse(rootEl.dataset.mwiProfit2Assets);
+          const changed = applyGameAssets(parsed);
+          if (_assetsSynced) return changed;
+        } catch (e) {}
+      }
+
+      // 2. 直接通过 unsafeWindow / window 主世界桥接读取
+      const bridges = [];
+      try {
+        if (typeof unsafeWindow !== 'undefined' && unsafeWindow?.__MWIProfitPanel2_BridgeV3) {
+          bridges.push(unsafeWindow.__MWIProfitPanel2_BridgeV3);
+        }
+      } catch (e) {}
+      try {
+        if (typeof window !== 'undefined' && window?.__MWIProfitPanel2_BridgeV3) {
+          bridges.push(window.__MWIProfitPanel2_BridgeV3);
+        }
+      } catch (e) {}
+      for (const bridge of bridges) {
+        if (typeof bridge?.getGameAssets === 'function') {
+          try {
+            const assets = bridge.getGameAssets();
+            const changed = applyGameAssets(assets);
+            if (_assetsSynced) return changed;
+          } catch (e) {}
+        }
+      }
+
+      // 3. 跨隔离世界：通过事件或一次性同步 <script> 触发主世界提取并写回 dataset
+      if (rootEl && rootEl.dataset) {
+        let ack = '';
+        const targetDoc = (() => {
+          try {
+            if (typeof unsafeWindow !== 'undefined' && unsafeWindow?.document && typeof unsafeWindow.document.dispatchEvent === 'function') {
+              return unsafeWindow.document;
+            }
+          } catch (e) {}
+          return typeof document !== 'undefined' ? document : null;
+        })();
+        const EventCtor = (() => {
+          try {
+            if (typeof unsafeWindow !== 'undefined' && typeof unsafeWindow?.Event === 'function') {
+              return unsafeWindow.Event;
+            }
+          } catch (e) {}
+          return typeof Event === 'function' ? Event : null;
+        })();
+        if (targetDoc && EventCtor && typeof targetDoc.dispatchEvent === 'function') {
+          try {
+            rootEl.dataset.mwiProfit2AssetsAck = '';
+            targetDoc.dispatchEvent(new EventCtor(PAGE_BRIDGE_ASSETS_EVENT, {
+              bubbles: true
+            }));
+            ack = rootEl.dataset.mwiProfit2AssetsAck || '';
+            delete rootEl.dataset.mwiProfit2AssetsAck;
+            if (ack === 'ok' && rootEl.dataset.mwiProfit2Assets) {
+              return applyGameAssets(JSON.parse(rootEl.dataset.mwiProfit2Assets));
+            }
+          } catch (e) {}
+        }
+        if (!ack && typeof document.createElement === 'function') {
+          const host = document.head || document.documentElement;
+          if (host) {
+            try {
+              rootEl.dataset.mwiProfit2AssetsAck = '';
+              const runner = document.createElement('script');
+              runner.textContent = PAGE_BRIDGE_ASSETS_RUNNER_SOURCE;
+              host.appendChild(runner);
+              runner.remove();
+              ack = rootEl.dataset.mwiProfit2AssetsAck || '';
+              delete rootEl.dataset.mwiProfit2AssetsAck;
+              if (ack === 'ok' && rootEl.dataset.mwiProfit2Assets) {
+                return applyGameAssets(JSON.parse(rootEl.dataset.mwiProfit2Assets));
+              }
+            } catch (e) {}
+          }
+        }
+      }
+      return false;
+    }
+    const PLUGIN_ICON_CONTAINER_SELECTOR = '.Profit-pannel, .profit-pannel, .income-panel, .MWIProfit2-item, .mwi-profit2-content, .mwi-profit2-panel, .mwi-profit2-catalyst-badge, #mwi-profit2-settings-modal, [class*="HousePanel_guideTooltipContainer__"]';
+    function isPluginOwnedUseNode(use) {
+      if (!use) return false;
+      if (use.dataset?.mwiProfit2Icon === '1') return true;
+      try {
+        if (typeof use.getAttribute === 'function' && use.getAttribute('data-mwi-profit2-icon') === '1') {
+          return true;
+        }
+        if (typeof use.closest === 'function' && use.closest(PLUGIN_ICON_CONTAINER_SELECTOR)) {
+          return true;
+        }
+      } catch (e) {}
+      return false;
+    }
+    function getSpriteUrl(spriteName, iconId) {
+      let cached = _spriteUrlCache.get(spriteName);
+      const now = Date.now();
+      // 已成功解析真实路径时永久复用缓存
+      if (cached && cached.resolved) {
+        return iconId ? `${cached.url}#${iconId}` : cached.url;
+      }
+
+      // 未解析时先尝试从主世界 Webpack 包直接同步游戏当前版本真实 sprite 路径（带节流，不阻塞）
+      if (!_assetsSynced) {
+        syncGameAssets();
+        cached = _spriteUrlCache.get(spriteName);
+        if (cached && cached.resolved) {
+          return iconId ? `${cached.url}#${iconId}` : cached.url;
+        }
+      }
+
+      // 兜底态在 3 秒内不再重复扫描 DOM
+      if (cached && now - cached.checkedAt < 3000) {
         return iconId ? `${cached.url}#${iconId}` : cached.url;
       }
       let spriteUrl = null;
 
-      // 1. 遍历 DOM 中的所有 <use> 节点，兼容 SVGAnimatedString (use.href.baseVal) 和常规属性
+      // 1. 仅扫描游戏原生 DOM 的 <use> 节点（严格排除插件自身渲染的图标，防止旧兜底 URL 自我投毒锁死缓存）
       if (typeof document !== 'undefined') {
         const useElements = document.querySelectorAll('use');
         for (const use of useElements) {
+          if (isPluginOwnedUseNode(use)) continue;
           const href = use.href && use.href.baseVal || use.getAttribute('href') || use.getAttribute('xlink:href') || '';
           if (href.includes(spriteName)) {
             spriteUrl = href.split('#')[0];
@@ -2267,13 +665,15 @@
         }
       }
 
-      // 2. 若 DOM 中未能捕获，尝试从 Performance API 资源列表中寻找对应的 SVG 请求路径
+      // 2. 若 DOM 中未能捕获，尝试从 Performance API 资源列表中寻找游戏真实请求的 SVG 路径（排除插件曾用过的旧兜底路径）
       if (!spriteUrl && typeof performance !== 'undefined' && typeof performance.getEntriesByType === 'function') {
         try {
           const resources = performance.getEntriesByType('resource');
-          for (const res of resources) {
+          for (let i = resources.length - 1; i >= 0; i--) {
+            const res = resources[i];
             if (res.name && res.name.includes(spriteName)) {
               const url = new URL(res.name);
+              if (_usedFallbackUrls.has(url.pathname)) continue;
               spriteUrl = url.pathname;
               break;
             }
@@ -2290,6 +690,7 @@
         });
       } else {
         spriteUrl = _spriteFallbacks[spriteName] || `/static/media/${spriteName}.svg`;
+        _usedFallbackUrls.add(spriteUrl);
         _spriteUrlCache.set(spriteName, {
           url: spriteUrl,
           resolved: false,
@@ -2302,8 +703,47 @@
       return getSpriteUrl('misc_sprite', iconId);
     }
     function getSvg(iconId) {
-      if (globals.initClientData_itemDetailMap[`/items/${iconId}`]) return getSpriteUrl('items_sprite', iconId);
+      if (globals.initClientData_itemDetailMap?.[`/items/${iconId}`]) return getSpriteUrl('items_sprite', iconId);
       return getSpriteUrl('actions_sprite', iconId);
+    }
+
+    /**
+     * 与游戏原生 SkillAction (Qc.render) 保持完全一致的动作图标解析逻辑：
+     * - 炼金动作（含 targetItemHrid）-> items_sprite
+     * - 挤奶 / 伐木 -> actions_sprite
+     * - 官方特例映射表（如 /actions/foraging/ethereal_radiant_fiber -> /items/ethereal_fiber）-> items_sprite
+     * - 单掉落采集动作 -> dropTable[0].itemHrid 对应 items_sprite
+     * - 单产出制造动作 -> outputItems[0].itemHrid 对应 items_sprite
+     * - 其余多掉落采摘区域（如农场/小行星带等）-> actions_sprite
+     */
+    function getActionIconSvg(action) {
+      if (!action) return getSpriteUrl('actions_sprite', '');
+      if (action.targetItemHrid) {
+        const itemKey = action.targetItemHrid.startsWith('/items/') ? action.targetItemHrid.slice(7) : action.targetItemHrid;
+        return getSpriteUrl('items_sprite', itemKey);
+      }
+      const cleanHrid = (action.hrid || '').split('#')[0].split('?')[0];
+      const actionKey = cleanHrid.split('/').pop() || '';
+      const actionType = action.type || action.actionTypeHrid || '';
+      if (actionType === '/action_types/milking' || actionType === '/action_types/woodcutting') {
+        return getSpriteUrl('actions_sprite', actionKey);
+      }
+      const overrideItemHrid = ACTION_ICON_ITEM_OVERRIDES[cleanHrid];
+      if (overrideItemHrid) {
+        const itemKey = overrideItemHrid.startsWith('/items/') ? overrideItemHrid.slice(7) : overrideItemHrid;
+        return getSpriteUrl('items_sprite', itemKey);
+      }
+      if (Array.isArray(action.dropTable) && action.dropTable.length === 1 && action.dropTable[0]?.itemHrid) {
+        const itemHrid = action.dropTable[0].itemHrid;
+        const itemKey = itemHrid.startsWith('/items/') ? itemHrid.slice(7) : itemHrid;
+        return getSpriteUrl('items_sprite', itemKey);
+      }
+      if (Array.isArray(action.outputItems) && action.outputItems.length === 1 && action.outputItems[0]?.itemHrid) {
+        const itemHrid = action.outputItems[0].itemHrid;
+        const itemKey = itemHrid.startsWith('/items/') ? itemHrid.slice(7) : itemHrid;
+        return getSpriteUrl('items_sprite', itemKey);
+      }
+      return getSvg(actionKey);
     }
     function formatNumber(val) {
       let number = Number(val);
@@ -2325,20 +765,931 @@
       const diffHours = Math.floor(diffMinutes / 60);
       return t(`${diffHours}小时 ${diffMinutes - diffHours * 60}分钟前`, `${diffHours}h ${diffMinutes - diffHours * 60}m ago`);
     }
+    let _cachedGamePageInstance = null;
+    let _pageBridgeInjected = false;
+    const PAGE_BRIDGE_VERSION = '5';
+    const PAGE_BRIDGE_EVENT = 'mwi-profit2:go-to-action-v3';
+    const PAGE_BRIDGE_I18N_EVENT = 'mwi-profit2:get-i18n-v4';
+    const PAGE_BRIDGE_ASSETS_EVENT = 'mwi-profit2:get-assets-v5';
+    const PAGE_BRIDGE_SOURCE = `(function(){
+var rootEl=document.documentElement;
+if(window.__MWIProfitPanel2_BridgeV3&&window.__MWIProfitPanel2_BridgeV3.version>=5){
+  if(rootEl){rootEl.dataset.mwiProfit2BridgeReady='1';rootEl.dataset.mwiProfit2BridgeVer='5';}
+  return;
+}
+if(rootEl){rootEl.dataset.mwiProfit2BridgeReady='1';rootEl.dataset.mwiProfit2BridgeVer='5';}
+function isLiveGame(g){
+  if(!g||typeof g.handleGoToAction!=='function')return false;
+  if(g._isMounted===false)return false;
+  try{
+    if(g.updater&&typeof g.updater.isMounted==='function'&&g.updater.isMounted(g)===false)return false;
+  }catch(e){}
+  return true;
+}
+function getOwnKeys(el){
+  if(!el)return[];
+  var out=[],seen={};
+  try{
+    var ks=Object.keys(el);
+    for(var i=0;i<ks.length;i++){if(!seen[ks[i]]){seen[ks[i]]=1;out.push(ks[i]);}}
+  }catch(e){}
+  try{
+    if(typeof Object.getOwnPropertyNames==='function'){
+      var ns=Object.getOwnPropertyNames(el);
+      for(var j=0;j<ns.length;j++){if(!seen[ns[j]]){seen[ns[j]]=1;out.push(ns[j]);}}
+    }
+  }catch(e){}
+  return out;
+}
+function extractElementHandles(el){
+  var res={fiber:null,propsHandler:null};
+  if(!el)return res;
+  var keys=getOwnKeys(el);
+  for(var k=0;k<keys.length;k++){
+    var key=keys[k];
+    if(!res.fiber&&(key.indexOf('__reactFiber$')===0||key.indexOf('__reactInternalInstance$')===0||key.indexOf('__reactContainer$')===0)){
+      try{res.fiber=el[key];}catch(e){}
+    }else if(!res.propsHandler&&key.indexOf('__reactProps$')===0){
+      try{
+        var p=el[key];
+        if(p&&typeof p.goToActionHandler==='function')res.propsHandler=p.goToActionHandler;
+      }catch(e){}
+    }
+  }
+  if(!res.fiber){
+    try{
+      var rc=el._reactRootContainer;
+      if(rc){
+        if(rc.current)res.fiber=rc.current;
+        else if(rc._internalRoot&&rc._internalRoot.current)res.fiber=rc._internalRoot.current;
+      }
+    }catch(e){}
+  }
+  return res;
+}
+function checkFiberNode(f){
+  if(!f)return null;
+  var pair=[f,f.alternate],propRunner=null;
+  for(var i=0;i<pair.length;i++){
+    var node=pair[i];
+    if(!node)continue;
+    var sn=node.stateNode;
+    if(isLiveGame(sn)){
+      return{game:sn,fn:function(g){return function(h,c){return g.handleGoToAction(h,c);};}(sn),via:'stateNode'};
+    }
+    if(!propRunner){
+      var mp=node.memoizedProps;
+      if(mp&&typeof mp.goToActionHandler==='function'){
+        propRunner={game:null,fn:mp.goToActionHandler,via:'memoizedProps'};
+      }else{
+        var pp=node.pendingProps;
+        if(pp&&typeof pp.goToActionHandler==='function'){
+          propRunner={game:null,fn:pp.goToActionHandler,via:'pendingProps'};
+        }
+      }
+    }
+  }
+  return propRunner;
+}
+function findRunnerFromFiber(start){
+  if(!start)return null;
+  var propFallback=null;
+  var cur=start,up=0;
+  while(cur&&up<300){
+    var hit=checkFiberNode(cur);
+    if(hit){
+      if(hit.game)return hit;
+      if(!propFallback)propFallback=hit;
+    }
+    cur=cur.return;up++;
+  }
+  if(propFallback)return propFallback;
+  var q=[start],qi=0,visited=0;
+  var seenSet=typeof Set==='function'?new Set():null;
+  while(qi<q.length&&visited<6000){
+    var n=q[qi++];
+    if(!n)continue;
+    if(seenSet){if(seenSet.has(n))continue;seenSet.add(n);}
+    visited++;
+    var hit2=checkFiberNode(n);
+    if(hit2){
+      if(hit2.game)return hit2;
+      if(!propFallback)propFallback=hit2;
+    }
+    if(n.child)q.push(n.child);
+    if(n.sibling)q.push(n.sibling);
+  }
+  return propFallback;
+}
+function inspectElement(el){
+  if(!el)return null;
+  var h=extractElementHandles(el);
+  var r=findRunnerFromFiber(h.fiber);
+  if(r)return r;
+  if(h.propsHandler)return{game:null,fn:h.propsHandler,via:'reactProps'};
+  return null;
+}
+function findActionRunner(){
+  if(window.mwi&&isLiveGame(window.mwi.game)){
+    var mg=window.mwi.game;
+    return{game:mg,fn:function(h,c){return mg.handleGoToAction(h,c);},via:'window.mwi'};
+  }
+  if(isLiveGame(window.__MWIProfitPanel2_Game)){
+    var cg=window.__MWIProfitPanel2_Game;
+    return{game:cg,fn:function(h,c){return cg.handleGoToAction(h,c);},via:'cachedGame'};
+  }
+  var propFallback=null;
+  var selectors=[
+    '[class*="GamePage_gamePage__"]',
+    '[class*="GamePage_headerPanel__"]',
+    '[class*="GamePage_gamePanel__"]',
+    '[class*="GamePage_mainPanel__"]',
+    '[class*="GamePage_middlePanel__"]',
+    '[class*="GamePage_navPanel__"]',
+    '[class*="GamePage_characterManagementPanel__"]',
+    '[class*="CharacterManagement_tabsComponentContainer__"]',
+    '#root > div',
+    '#root'
+  ];
+  for(var s=0;s<selectors.length;s++){
+    var el=null;
+    try{el=document.querySelector(selectors[s]);}catch(e){}
+    var r=inspectElement(el);
+    if(r){
+      if(r.game){window.__MWIProfitPanel2_Game=r.game;return r;}
+      if(!propFallback)propFallback=r;
+    }
+  }
+  try{
+    var pEl=document.querySelector('.MWIProfit2-item');
+    var steps=0;
+    while(pEl&&steps<18){
+      var rp=inspectElement(pEl);
+      if(rp){
+        if(rp.game){window.__MWIProfitPanel2_Game=rp.game;return rp;}
+        if(!propFallback)propFallback=rp;
+      }
+      pEl=pEl.parentElement;steps++;
+    }
+  }catch(e){}
+  try{
+    var divs=document.querySelectorAll('#root div');
+    for(var i=0;i<divs.length&&i<60;i++){
+      var rd=inspectElement(divs[i]);
+      if(rd){
+        if(rd.game){window.__MWIProfitPanel2_Game=rd.game;return rd;}
+        if(!propFallback)propFallback=rd;
+      }
+    }
+  }catch(e){}
+  if(!propFallback&&document.body){
+    var ch=document.body.children;
+    for(var b=0;b<ch.length&&b<10;b++){
+      var rb=inspectElement(ch[b]);
+      if(rb){
+        if(rb.game){window.__MWIProfitPanel2_Game=rb.game;return rb;}
+        if(!propFallback)propFallback=rb;
+      }
+    }
+  }
+  return propFallback;
+}
+function collectDiag(){
+  try{
+    var gp=document.querySelector('[class*="GamePage_gamePage__"]');
+    var root=document.getElementById('root');
+    var gpKeys=getOwnKeys(gp).filter(function(k){return k.indexOf('react')!==-1||k.indexOf('__')===0;}).slice(0,5);
+    var rootKeys=getOwnKeys(root).filter(function(k){return k.indexOf('react')!==-1||k.indexOf('__')===0;}).slice(0,5);
+    var chain=[];
+    var h=extractElementHandles(gp||root);
+    var f=h.fiber,step=0;
+    while(f&&step<8){
+      var t=f.type;
+      var tName=typeof t==='string'?t:(typeof t==='function'?(t.displayName||t.name||'fn'):(t&&typeof t==='object'?(t.displayName||'obj'):String(t)));
+      var sn=f.stateNode;
+      var hasH=sn&&typeof sn.handleGoToAction==='function'?1:0;
+      chain.push(tName+(hasH?'*':''));
+      f=f.return;step++;
+    }
+    var mwiState=!window.mwi?'none':(!window.mwi.game?'obj':(typeof window.mwi.game.handleGoToAction==='function'?'fn':'game'));
+    var info={
+      gp:gp?1:0,
+      gpKeys:gpKeys,
+      root:root?1:0,
+      rootKeys:rootKeys,
+      rc:root&&root._reactRootContainer?1:0,
+      divs:document.querySelectorAll('#root div').length,
+      mwi:mwiState,
+      chain:chain
+    };
+    return JSON.stringify(info).slice(0,380);
+  }catch(e){
+    return 'diag_err:'+String(e&&e.message||e);
+  }
+}
+function goToAction(actionHrid,actionCount){
+  if(!actionHrid)return{ok:false,reason:'empty_hrid',diag:''};
+  try{
+    var runner=findActionRunner();
+    if(runner&&typeof runner.fn==='function'){
+      runner.fn(actionHrid,actionCount);
+      return{ok:true,via:runner.via};
+    }
+    return{ok:false,reason:'no_game',diag:collectDiag()};
+  }catch(err){
+    return{ok:false,reason:'err:'+String(err&&err.message||err),diag:collectDiag()};
+  }
+}
+function runFromDataset(){
+  var el=document.documentElement;
+  if(!el)return false;
+  var actionHrid=el.dataset.mwiProfit2Action;
+  delete el.dataset.mwiProfit2Action;
+  if(!actionHrid)return false;
+  var res=goToAction(actionHrid);
+  el.dataset.mwiProfit2Ack=res.ok?('ok:'+res.via):res.reason;
+  el.dataset.mwiProfit2Diag=res.diag||'';
+  if(!res.ok){
+    console.warn('[MWI Profit Panel] PageBridge v3 failed:',res.reason,actionHrid,res.diag);
+  }
+  return res.ok;
+}
+function findI18nInstance(){
+  if(window.__MWIProfitPanel2_I18n&&(typeof window.__MWIProfitPanel2_I18n.getResourceBundle==='function'||(window.__MWIProfitPanel2_I18n.store&&window.__MWIProfitPanel2_I18n.store.data))){
+    return window.__MWIProfitPanel2_I18n;
+  }
+  try{
+    var r=findActionRunner();
+    if(r&&r.game&&r.game.props&&r.game.props.i18n){
+      window.__MWIProfitPanel2_I18n=r.game.props.i18n;
+      return r.game.props.i18n;
+    }
+  }catch(e){}
+  var roots=['#root','[class*="GamePage_gamePage__"]','#root > div'];
+  for(var s=0;s<roots.length;s++){
+    var el=null;
+    try{el=document.querySelector(roots[s]);}catch(e){}
+    if(!el)continue;
+    var h=extractElementHandles(el);
+    var start=h.fiber;
+    if(!start)continue;
+    var cur=start,up=0;
+    while(cur&&up<120){
+      var mp=cur.memoizedProps;
+      if(mp&&mp.i18n&&(typeof mp.i18n.getResourceBundle==='function'||(mp.i18n.store&&mp.i18n.store.data))){
+        window.__MWIProfitPanel2_I18n=mp.i18n;
+        return mp.i18n;
+      }
+      if(cur.stateNode&&cur.stateNode.props&&cur.stateNode.props.i18n){
+        window.__MWIProfitPanel2_I18n=cur.stateNode.props.i18n;
+        return cur.stateNode.props.i18n;
+      }
+      cur=cur.return;up++;
+    }
+    var q=[start],qi=0,visited=0;
+    var seen=typeof Set==='function'?new Set():null;
+    while(qi<q.length&&visited<600){
+      var n=q[qi++];
+      if(!n)continue;
+      if(seen){if(seen.has(n))continue;seen.add(n);}
+      visited++;
+      var mp2=n.memoizedProps;
+      if(mp2&&mp2.i18n&&(typeof mp2.i18n.getResourceBundle==='function'||(mp2.i18n.store&&mp2.i18n.store.data))){
+        window.__MWIProfitPanel2_I18n=mp2.i18n;
+        return mp2.i18n;
+      }
+      if(n.stateNode&&n.stateNode.props&&n.stateNode.props.i18n){
+        window.__MWIProfitPanel2_I18n=n.stateNode.props.i18n;
+        return n.stateNode.props.i18n;
+      }
+      if(n.child)q.push(n.child);
+      if(n.sibling)q.push(n.sibling);
+    }
+  }
+  return null;
+}
+function extractFromI18n(){
+  var i18n=findI18nInstance();
+  if(!i18n)return null;
+  var lngs=[];
+  function addLng(l){
+    if(l&&typeof l==='string'&&l.toLowerCase().indexOf('zh')===0&&lngs.indexOf(l)===-1){
+      lngs.push(l);
+      if(l.indexOf('-')!==-1){
+        var base=l.split('-')[0];
+        if(lngs.indexOf(base)===-1)lngs.push(base);
+      }
+    }
+  }
+  addLng(i18n.resolvedLanguage);
+  addLng(i18n.language);
+  try{addLng(localStorage.getItem('i18nextLng'));}catch(e){}
+  addLng('zh');
+  addLng('zh-TW');
+  for(var i=0;i<lngs.length;i++){
+    var lng=lngs[i];
+    var bundle=null;
+    try{
+      if(typeof i18n.getResourceBundle==='function')bundle=i18n.getResourceBundle(lng,'translation');
+    }catch(e){}
+    if(!bundle){
+      try{bundle=i18n.store&&i18n.store.data&&i18n.store.data[lng]&&i18n.store.data[lng].translation;}catch(e){}
+    }
+    if(bundle&&bundle.itemNames&&bundle.actionNames&&Object.keys(bundle.itemNames).length>0){
+      return{
+        lang:lng,
+        source:'i18next',
+        itemNames:bundle.itemNames,
+        actionNames:bundle.actionNames,
+        actionCategoryNames:bundle.actionCategoryNames||{}
+      };
+    }
+  }
+  return null;
+}
+function extractFromWebpackChunks(){
+  try{
+    var chunks=window.webpackJsonprpg_web;
+    if(!Array.isArray(chunks))return null;
+    for(var i=chunks.length-1;i>=0;i--){
+      var chunk=chunks[i];
+      if(!Array.isArray(chunk)||!chunk[1]||typeof chunk[1]!=='object')continue;
+      var mods=chunk[1];
+      var modIds=Object.keys(mods);
+      if(modIds.length===0||modIds.length>5)continue;
+      for(var m=0;m<modIds.length;m++){
+        var fn=mods[modIds[m]];
+        if(typeof fn!=='function')continue;
+        var src='';
+        try{src=Function.prototype.toString.call(fn);}catch(e){}
+        if(src.indexOf('itemNames')===-1||src.indexOf('actionNames')===-1)continue;
+        var modObj={exports:{}};
+        try{
+          fn(modObj,modObj.exports,{
+            r:function(){},
+            d:function(e,k,g){Object.defineProperty(e,k,{enumerable:true,get:g});}
+          });
+        }catch(e){continue;}
+        var exp=modObj.exports&&(modObj.exports.default||modObj.exports);
+        if(exp&&exp.itemNames&&exp.actionNames&&/[\\u4e00-\\u9fff]/.test(exp.itemNames['/items/coin']||'')){
+          return{
+            lang:'zh',
+            source:'webpack',
+            itemNames:exp.itemNames,
+            actionNames:exp.actionNames,
+            actionCategoryNames:exp.actionCategoryNames||{}
+          };
+        }
+      }
+    }
+  }catch(e){}
+  return null;
+}
+function getTranslations(){
+  if(window.__MWIProfitPanel2_I18nBundle&&window.__MWIProfitPanel2_I18nBundle.itemNames){
+    return window.__MWIProfitPanel2_I18nBundle;
+  }
+  var res=extractFromI18n()||extractFromWebpackChunks();
+  if(res)window.__MWIProfitPanel2_I18nBundle=res;
+  return res;
+}
+function exportTranslationsToDom(){
+  var el=document.documentElement;
+  if(!el)return false;
+  try{
+    var res=getTranslations();
+    if(res&&res.itemNames){
+      var old=document.getElementById('mwi-profit2-i18n-transfer');
+      if(old&&old.remove)old.remove();
+      var holder=document.createElement('script');
+      holder.type='application/json';
+      holder.id='mwi-profit2-i18n-transfer';
+      holder.textContent=JSON.stringify(res);
+      (document.head||el).appendChild(holder);
+      el.dataset.mwiProfit2I18nAck='ok:'+res.source;
+      return true;
+    }
+    el.dataset.mwiProfit2I18nAck='not_ready';
+  }catch(e){
+    el.dataset.mwiProfit2I18nAck='err:'+String(e&&e.message||e);
+  }
+  return false;
+}
+function extractGameAssets(){
+  var cached=window.__MWIProfitPanel2_Assets;
+  if(cached&&cached.sprites&&cached.sprites.actions_sprite&&cached.sprites.items_sprite){
+    return cached;
+  }
+  var sprites={};
+  var overrides={};
+  try{
+    var chunks=window.webpackJsonprpg_web;
+    if(Array.isArray(chunks)){
+      var spriteRe=/static\\/media\\/([a-z0-9_]+_sprite)\\.[a-f0-9]+\\.svg/g;
+      var overrideRe=/\\{(?:"\\/actions\\/[^"]+":"\\/items\\/[^"]+",?)+\\}/g;
+      for(var i=chunks.length-1;i>=0;i--){
+        var chunk=chunks[i];
+        if(!Array.isArray(chunk)||!chunk[1]||typeof chunk[1]!=='object')continue;
+        var mods=chunk[1];
+        var modIds=Object.keys(mods);
+        for(var m=0;m<modIds.length;m++){
+          var fn=mods[modIds[m]];
+          if(typeof fn!=='function')continue;
+          var src='';
+          try{src=Function.prototype.toString.call(fn);}catch(e){}
+          if(src.indexOf('actions_sprite.')===-1&&src.indexOf('items_sprite.')===-1)continue;
+          spriteRe.lastIndex=0;
+          var sm;
+          while((sm=spriteRe.exec(src))!==null){
+            sprites[sm[1]]='/'+sm[0];
+          }
+          overrideRe.lastIndex=0;
+          var om;
+          while((om=overrideRe.exec(src))!==null){
+            try{
+              var parsed=JSON.parse(om[0]);
+              var pKeys=Object.keys(parsed);
+              for(var p=0;p<pKeys.length;p++){overrides[pKeys[p]]=parsed[pKeys[p]];}
+            }catch(e){}
+          }
+          if(sprites.actions_sprite&&sprites.items_sprite)break;
+        }
+        if(sprites.actions_sprite&&sprites.items_sprite)break;
+      }
+    }
+  }catch(e){}
+  if(Object.keys(sprites).length>0){
+    var res={sprites:sprites,actionIconOverrides:overrides};
+    window.__MWIProfitPanel2_Assets=res;
+    if(document.documentElement){
+      try{
+        var compact={
+          sprites:{
+            actions_sprite:sprites.actions_sprite||'',
+            items_sprite:sprites.items_sprite||'',
+            misc_sprite:sprites.misc_sprite||''
+          },
+          actionIconOverrides:overrides
+        };
+        document.documentElement.dataset.mwiProfit2Assets=JSON.stringify(compact);
+      }catch(e){}
+    }
+    return res;
+  }
+  return null;
+}
+function exportAssetsToDom(){
+  var el=document.documentElement;
+  if(!el)return false;
+  try{
+    var res=extractGameAssets();
+    if(res&&res.sprites&&(res.sprites.actions_sprite||res.sprites.items_sprite)){
+      el.dataset.mwiProfit2AssetsAck='ok';
+      return true;
+    }
+    el.dataset.mwiProfit2AssetsAck='not_ready';
+  }catch(e){
+    el.dataset.mwiProfit2AssetsAck='err:'+String(e&&e.message||e);
+  }
+  return false;
+}
+window.__MWIProfitPanel2_BridgeV3={
+  version:5,
+  findGame:function(){var r=findActionRunner();return r&&r.game?r.game:null;},
+  goToAction:goToAction,
+  runFromDataset:runFromDataset,
+  getTranslations:getTranslations,
+  exportTranslationsToDom:exportTranslationsToDom,
+  getGameAssets:extractGameAssets,
+  exportAssetsToDom:exportAssetsToDom,
+  diagnose:collectDiag
+};
+document.addEventListener('mwi-profit2:go-to-action-v3',runFromDataset);
+document.addEventListener('mwi-profit2:get-i18n-v4',exportTranslationsToDom);
+document.addEventListener('mwi-profit2:get-assets-v5',exportAssetsToDom);
+extractGameAssets();
+setTimeout(function(){findActionRunner();extractGameAssets();},1000);
+setTimeout(function(){findActionRunner();extractGameAssets();},3500);
+})();`;
+    const PAGE_BRIDGE_RUNNER_SOURCE = `(function(){try{if(window.__MWIProfitPanel2_BridgeV3&&window.__MWIProfitPanel2_BridgeV3.runFromDataset){window.__MWIProfitPanel2_BridgeV3.runFromDataset();}else if(document.documentElement){document.documentElement.dataset.mwiProfit2Ack='no_bridge';}}catch(e){if(document.documentElement){document.documentElement.dataset.mwiProfit2Ack='runner_err:'+String(e&&e.message||e);}}})();`;
+    const PAGE_BRIDGE_I18N_RUNNER_SOURCE = `(function(){try{if(window.__MWIProfitPanel2_BridgeV3&&window.__MWIProfitPanel2_BridgeV3.exportTranslationsToDom){window.__MWIProfitPanel2_BridgeV3.exportTranslationsToDom();}else if(document.documentElement){document.documentElement.dataset.mwiProfit2I18nAck='no_bridge';}}catch(e){if(document.documentElement){document.documentElement.dataset.mwiProfit2I18nAck='runner_err:'+String(e&&e.message||e);}}})();`;
+    const PAGE_BRIDGE_ASSETS_RUNNER_SOURCE = `(function(){try{if(window.__MWIProfitPanel2_BridgeV3&&window.__MWIProfitPanel2_BridgeV3.exportAssetsToDom){window.__MWIProfitPanel2_BridgeV3.exportAssetsToDom();}else if(document.documentElement){document.documentElement.dataset.mwiProfit2AssetsAck='no_bridge';}}catch(e){if(document.documentElement){document.documentElement.dataset.mwiProfit2AssetsAck='runner_err:'+String(e&&e.message||e);}}})();`;
+    function ensurePageBridge() {
+      if (typeof document === 'undefined') return;
+      if (_pageBridgeInjected && document.documentElement?.dataset?.mwiProfit2BridgeVer === PAGE_BRIDGE_VERSION) return;
+      const root = document.head || document.documentElement;
+      if (!root || typeof document.createElement !== 'function') return;
+      try {
+        const script = document.createElement('script');
+        script.textContent = PAGE_BRIDGE_SOURCE;
+        root.appendChild(script);
+        script.remove();
+        _pageBridgeInjected = true;
+      } catch (e) {
+        _pageBridgeInjected = false;
+      }
+    }
+    function goToGameAction(actionHrid) {
+      if (!actionHrid) return false;
+      ensurePageBridge();
+      let lastVia = '';
+      let lastAck = '';
+      let lastDiag = '';
+
+      // 1. 优先直接调用主世界桥接对象（同上下文/unsafeWindow 可见时零事件开销、同步返回）
+      const bridgeCandidates = [];
+      try {
+        if (typeof unsafeWindow !== 'undefined' && unsafeWindow?.__MWIProfitPanel2_BridgeV3) {
+          bridgeCandidates.push(['unsafeWindow', unsafeWindow.__MWIProfitPanel2_BridgeV3]);
+        }
+      } catch (e) {}
+      try {
+        if (typeof window !== 'undefined' && window?.__MWIProfitPanel2_BridgeV3) {
+          bridgeCandidates.push(['window', window.__MWIProfitPanel2_BridgeV3]);
+        }
+      } catch (e) {}
+      for (const [src, bridge] of bridgeCandidates) {
+        if (typeof bridge?.goToAction === 'function') {
+          try {
+            const res = bridge.goToAction(actionHrid);
+            if (res?.ok) return true;
+            lastVia = src;
+            lastAck = res?.reason || 'bridge_false';
+            lastDiag = res?.diag || '';
+            break;
+          } catch (e) {
+            lastVia = src;
+            lastAck = 'bridge_throw:' + (e?.message || e);
+          }
+        }
+      }
+      const rootEl = typeof document !== 'undefined' ? document.documentElement : null;
+
+      // 2. 跨隔离世界：通过 DOM dataset + 版本化原生 Event 通知主世界桥接执行
+      const hasMainWorldResult = lastAck && !lastAck.startsWith('bridge_throw:');
+      if (!hasMainWorldResult && rootEl && rootEl.dataset) {
+        const targetDoc = (() => {
+          try {
+            if (typeof unsafeWindow !== 'undefined' && unsafeWindow?.document && typeof unsafeWindow.document.dispatchEvent === 'function') {
+              return unsafeWindow.document;
+            }
+          } catch (e) {}
+          return typeof document !== 'undefined' ? document : null;
+        })();
+        const EventCtor = (() => {
+          try {
+            if (typeof unsafeWindow !== 'undefined' && typeof unsafeWindow?.Event === 'function') {
+              return unsafeWindow.Event;
+            }
+          } catch (e) {}
+          return typeof Event === 'function' ? Event : null;
+        })();
+        if (targetDoc && EventCtor && typeof targetDoc.dispatchEvent === 'function') {
+          try {
+            rootEl.dataset.mwiProfit2Action = actionHrid;
+            rootEl.dataset.mwiProfit2Ack = '';
+            rootEl.dataset.mwiProfit2Diag = '';
+            targetDoc.dispatchEvent(new EventCtor(PAGE_BRIDGE_EVENT, {
+              bubbles: true
+            }));
+            const ack = rootEl.dataset.mwiProfit2Ack || '';
+            const diag = rootEl.dataset.mwiProfit2Diag || '';
+            delete rootEl.dataset.mwiProfit2Ack;
+            delete rootEl.dataset.mwiProfit2Action;
+            delete rootEl.dataset.mwiProfit2Diag;
+            if (ack === 'ok' || ack.startsWith('ok:')) return true;
+            if (ack) {
+              lastVia = 'event';
+              lastAck = ack;
+              lastDiag = diag;
+            }
+          } catch (e) {
+            lastVia = 'event';
+            lastAck = 'event_throw:' + (e?.message || e);
+          }
+        }
+      }
+
+      // 3. 若跨世界 Event 未触达主世界监听器，直接注入一次性同步 <script> 触发主世界桥接执行
+      const stillUnreached = !lastAck || lastAck.startsWith('bridge_throw:') || lastAck.startsWith('event_throw:');
+      if (stillUnreached && rootEl && rootEl.dataset && typeof document !== 'undefined' && typeof document.createElement === 'function') {
+        const host = document.head || document.documentElement;
+        if (host) {
+          try {
+            rootEl.dataset.mwiProfit2Action = actionHrid;
+            rootEl.dataset.mwiProfit2Ack = '';
+            rootEl.dataset.mwiProfit2Diag = '';
+            const runner = document.createElement('script');
+            runner.textContent = PAGE_BRIDGE_RUNNER_SOURCE;
+            host.appendChild(runner);
+            runner.remove();
+            const ack = rootEl.dataset.mwiProfit2Ack || '';
+            const diag = rootEl.dataset.mwiProfit2Diag || '';
+            delete rootEl.dataset.mwiProfit2Ack;
+            delete rootEl.dataset.mwiProfit2Action;
+            delete rootEl.dataset.mwiProfit2Diag;
+            if (ack === 'ok' || ack.startsWith('ok:')) return true;
+            if (ack) {
+              lastVia = 'inline_script';
+              lastAck = ack;
+              lastDiag = diag;
+            }
+          } catch (e) {
+            lastVia = 'inline_script';
+            lastAck = 'script_throw:' + (e?.message || e);
+          }
+        }
+      }
+
+      // 4. 最终回退：直接调用当前作用域/unsafeWindow 获取到的 game.handleGoToAction
+      try {
+        const gameObj = getMwiObj()?.game;
+        if (typeof gameObj?.handleGoToAction === 'function') {
+          gameObj.handleGoToAction(actionHrid);
+          return true;
+        }
+      } catch (e) {
+        console.error('[MWI Profit Panel] direct handleGoToAction error:', e);
+      }
+      const bridgeVer = rootEl?.dataset?.mwiProfit2BridgeVer || rootEl?.dataset?.mwiProfit2BridgeReady || '0';
+      console.warn(`[MWI Profit Panel] 点击跳转未能找到游戏 GamePage 实例 (bridgeVer=${bridgeVer}, via=${lastVia || 'none'}, ack=${lastAck || 'empty'}${lastDiag ? `, diag=${lastDiag}` : ''}):`, actionHrid);
+      return false;
+    }
+    function findGamePageInstance() {
+      if (_cachedGamePageInstance && typeof _cachedGamePageInstance.handleGoToAction === 'function') {
+        try {
+          if (_cachedGamePageInstance._isMounted !== false) {
+            const isMounted = _cachedGamePageInstance.updater?.isMounted?.(_cachedGamePageInstance);
+            if (isMounted !== false) {
+              return _cachedGamePageInstance;
+            }
+          }
+        } catch (e) {
+          return _cachedGamePageInstance;
+        }
+        _cachedGamePageInstance = null;
+      }
+      try {
+        if (typeof unsafeWindow !== 'undefined') {
+          if (typeof unsafeWindow?.__MWIProfitPanel2_BridgeV3?.findGame === 'function') {
+            const g = unsafeWindow.__MWIProfitPanel2_BridgeV3.findGame();
+            if (typeof g?.handleGoToAction === 'function') {
+              _cachedGamePageInstance = g;
+              return g;
+            }
+          }
+          if (typeof unsafeWindow?.__MWIProfitPanel2_Game?.handleGoToAction === 'function') {
+            _cachedGamePageInstance = unsafeWindow.__MWIProfitPanel2_Game;
+            return _cachedGamePageInstance;
+          }
+        }
+        if (typeof window !== 'undefined') {
+          if (typeof window?.__MWIProfitPanel2_BridgeV3?.findGame === 'function') {
+            const g = window.__MWIProfitPanel2_BridgeV3.findGame();
+            if (typeof g?.handleGoToAction === 'function') {
+              _cachedGamePageInstance = g;
+              return g;
+            }
+          }
+          if (typeof window?.__MWIProfitPanel2_Game?.handleGoToAction === 'function') {
+            _cachedGamePageInstance = window.__MWIProfitPanel2_Game;
+            return _cachedGamePageInstance;
+          }
+        }
+      } catch (e) {}
+      const docs = [];
+      try {
+        if (typeof unsafeWindow !== 'undefined' && unsafeWindow?.document) {
+          docs.push(unsafeWindow.document);
+        }
+      } catch (e) {}
+      if (typeof document !== 'undefined' && !docs.includes(document)) {
+        docs.push(document);
+      }
+      const selectors = ['[class*="GamePage_gamePage__"]', '[class*="GamePage_headerPanel__"]', '[class*="GamePage_mainPanel__"]', '[class*="GamePage_middlePanel__"]', '[class*="CharacterManagement_tabsComponentContainer__"]', '#root > div', '#root'];
+      for (const doc of docs) {
+        for (const sel of selectors) {
+          let el = null;
+          try {
+            el = doc.querySelector(sel);
+          } catch (e) {}
+          if (!el) continue;
+          const rawEl = el.wrappedJSObject || el;
+          let startFiber = null;
+          try {
+            const allKeys = [...Object.keys(rawEl), ...(typeof Object.getOwnPropertyNames === 'function' ? Object.getOwnPropertyNames(rawEl) : [])];
+            const fiberKey = allKeys.find(k => k.startsWith('__reactFiber$') || k.startsWith('__reactInternalInstance$') || k.startsWith('__reactContainer$'));
+            if (fiberKey) {
+              startFiber = rawEl[fiberKey];
+            } else if (rawEl._reactRootContainer?.current) {
+              startFiber = rawEl._reactRootContainer.current;
+            } else if (rawEl._reactRootContainer?._internalRoot?.current) {
+              startFiber = rawEl._reactRootContainer._internalRoot.current;
+            }
+          } catch (e) {}
+          if (!startFiber) continue;
+
+          // 1. 向上沿 React Fiber .return 查找拥有 handleGoToAction 的 GamePage 实例
+          let cur = startFiber;
+          let upSteps = 0;
+          while (cur && upSteps < 200) {
+            const sn = cur.stateNode || cur.alternate?.stateNode;
+            if (sn && typeof sn.handleGoToAction === 'function') {
+              _cachedGamePageInstance = sn;
+              return sn;
+            }
+            cur = cur.return;
+            upSteps++;
+          }
+
+          // 2. 若命中 #root 根节点，则向下做有界广度优先查找
+          const queue = [startFiber];
+          let qi = 0;
+          let visited = 0;
+          while (qi < queue.length && visited < 1500) {
+            const node = queue[qi++];
+            visited++;
+            const sn = node?.stateNode || node?.alternate?.stateNode;
+            if (sn && typeof sn.handleGoToAction === 'function') {
+              _cachedGamePageInstance = sn;
+              return sn;
+            }
+            if (node?.child) queue.push(node.child);
+            if (node?.sibling) queue.push(node.sibling);
+          }
+        }
+      }
+      return null;
+    }
     function getMwiObj() {
       try {
-        if (typeof mwi !== "undefined") return mwi;
+        const candidates = [];
+        if (typeof mwi !== "undefined" && mwi) candidates.push(mwi);
+        if (typeof window !== "undefined" && window.mwi) candidates.push(window.mwi);
+        if (typeof unsafeWindow !== "undefined" && unsafeWindow?.mwi) candidates.push(unsafeWindow.mwi);
+
+        // 优先返回具备完整 handleGoToAction 的 Mooket 对象
+        for (const c of candidates) {
+          if (typeof c?.game?.handleGoToAction === 'function') return c;
+        }
+
+        // 无 Mooket 或 Mooket 未正确挂接 GamePage 时，通过 React Fiber / 页面桥接直连原生 GamePage
+        const gameInstance = findGamePageInstance();
+        if (gameInstance) {
+          return {
+            game: gameInstance
+          };
+        }
+
+        // 最后兜底：若存在仅含 state 的 mwi.game 也返回
+        for (const c of candidates) {
+          if (c?.game) return c;
+        }
         return null;
       } catch (e) {
         return null;
       }
     }
 
-    // 完整的物品名称翻译
-    const ZHitemNames = zhTranslation.itemNames;
+    // 运行时从游戏内置 i18next / webpack 语言包同步的中文翻译表（免维护静态字典）
+    const ZHitemNames = {};
+    const ZHActionNames = {};
+    const ZHActionCategoryNames = {};
+    let _translationsSynced = false;
+    let _lastTranslationSyncAttempt = 0;
+    function isTranslationsSynced() {
+      return _translationsSynced;
+    }
+    function rebuildEn2ZhMap(itemDetailMap = globals.initClientData_itemDetailMap) {
+      if (!itemDetailMap || typeof itemDetailMap !== 'object') return;
+      const en2ZhMap = {};
+      for (const [hrid, item] of Object.entries(itemDetailMap)) {
+        const en = item?.name;
+        if (en) {
+          en2ZhMap[en] = ZHitemNames[hrid];
+        }
+      }
+      globals.en2ZhMap = en2ZhMap;
+    }
+    function applyGameTranslations(bundle) {
+      if (!bundle || !bundle.itemNames || typeof bundle.itemNames !== 'object') return false;
+      if (Object.keys(bundle.itemNames).length === 0) return false;
+      Object.assign(ZHitemNames, bundle.itemNames);
+      if (bundle.actionNames && typeof bundle.actionNames === 'object') {
+        Object.assign(ZHActionNames, bundle.actionNames);
+      }
+      if (bundle.actionCategoryNames && typeof bundle.actionCategoryNames === 'object') {
+        Object.assign(ZHActionCategoryNames, bundle.actionCategoryNames);
+      }
+      _translationsSynced = true;
+      rebuildEn2ZhMap();
+      return true;
+    }
+    function syncGameTranslations(force = false) {
+      if (!force && !globals.isZHInGameSetting) return false;
+      if (!force && _translationsSynced) return true;
+      const now = Date.now();
+      if (!force && now - _lastTranslationSyncAttempt < 1000) return false;
+      _lastTranslationSyncAttempt = now;
+      ensurePageBridge();
 
-    // 完整的动作名称翻译
-    const ZHActionNames = zhTranslation.actionNames;
+      // 1. 优先直接通过 unsafeWindow / window 上的主世界桥接读取（零序列化）
+      const bridges = [];
+      try {
+        if (typeof unsafeWindow !== 'undefined' && unsafeWindow?.__MWIProfitPanel2_BridgeV3) {
+          bridges.push(unsafeWindow.__MWIProfitPanel2_BridgeV3);
+        }
+      } catch (e) {}
+      try {
+        if (typeof window !== 'undefined' && window?.__MWIProfitPanel2_BridgeV3) {
+          bridges.push(window.__MWIProfitPanel2_BridgeV3);
+        }
+      } catch (e) {}
+      for (const bridge of bridges) {
+        if (typeof bridge?.getTranslations === 'function') {
+          try {
+            const bundle = bridge.getTranslations();
+            if (applyGameTranslations(bundle)) return true;
+          } catch (e) {}
+        }
+      }
+
+      // 2. 跨隔离世界：通过版本化事件 / 一次性同步 <script> 将游戏翻译表经临时 JSON 节点传回
+      const rootEl = typeof document !== 'undefined' ? document.documentElement : null;
+      const readTransferNode = () => {
+        try {
+          const node = getProfit2ElementById('mwi-profit2-i18n-transfer');
+          if (!node) return null;
+          const raw = node.textContent;
+          if (typeof node.remove === 'function') node.remove();
+          return raw ? JSON.parse(raw) : null;
+        } catch (e) {
+          return null;
+        }
+      };
+      if (rootEl && rootEl.dataset) {
+        let ack = '';
+        const targetDoc = (() => {
+          try {
+            if (typeof unsafeWindow !== 'undefined' && unsafeWindow?.document && typeof unsafeWindow.document.dispatchEvent === 'function') {
+              return unsafeWindow.document;
+            }
+          } catch (e) {}
+          return typeof document !== 'undefined' ? document : null;
+        })();
+        const EventCtor = (() => {
+          try {
+            if (typeof unsafeWindow !== 'undefined' && typeof unsafeWindow?.Event === 'function') {
+              return unsafeWindow.Event;
+            }
+          } catch (e) {}
+          return typeof Event === 'function' ? Event : null;
+        })();
+        if (targetDoc && EventCtor && typeof targetDoc.dispatchEvent === 'function') {
+          try {
+            rootEl.dataset.mwiProfit2I18nAck = '';
+            targetDoc.dispatchEvent(new EventCtor(PAGE_BRIDGE_I18N_EVENT, {
+              bubbles: true
+            }));
+            ack = rootEl.dataset.mwiProfit2I18nAck || '';
+            delete rootEl.dataset.mwiProfit2I18nAck;
+            if (ack.startsWith('ok')) {
+              const parsed = readTransferNode();
+              if (applyGameTranslations(parsed)) return true;
+            }
+          } catch (e) {}
+        }
+        if (!ack && typeof document.createElement === 'function') {
+          const host = document.head || document.documentElement;
+          if (host) {
+            try {
+              rootEl.dataset.mwiProfit2I18nAck = '';
+              const runner = document.createElement('script');
+              runner.textContent = PAGE_BRIDGE_I18N_RUNNER_SOURCE;
+              host.appendChild(runner);
+              runner.remove();
+              ack = rootEl.dataset.mwiProfit2I18nAck || '';
+              delete rootEl.dataset.mwiProfit2I18nAck;
+              if (ack.startsWith('ok')) {
+                const parsed = readTransferNode();
+                if (applyGameTranslations(parsed)) return true;
+              }
+            } catch (e) {}
+          }
+        }
+      }
+
+      // 3. 本地兜底：直接读取当前作用域已挂载的 GamePage props.i18n
+      try {
+        const i18n = getMwiObj()?.game?.props?.i18n;
+        if (i18n) {
+          const lng = i18n.resolvedLanguage || i18n.language || 'zh';
+          const bundle = typeof i18n.getResourceBundle === 'function' && i18n.getResourceBundle(lng, 'translation') || i18n.store?.data?.[lng]?.translation || i18n.store?.data?.zh?.translation;
+          if (applyGameTranslations(bundle)) return true;
+        }
+      } catch (e) {}
+      return false;
+    }
     const processingCategory = {
       "/action_types/cheesesmithing": ["/action_categories/cheesesmithing/material", "/action_categories/cheesesmithing/labyrinth"],
       "/action_types/crafting": ["/action_categories/crafting/lumber", "/action_categories/crafting/special", "/action_categories/crafting/labyrinth", "/action_categories/crafting/dungeon_keys"],
@@ -2446,6 +1797,7 @@
      */
     const getActionTypeDisplayName = type => {
       const names = {
+        multi_step: t("多步生产", "Multi-Step"),
         milking: t("挤奶", "Milking"),
         foraging: t("采摘", "Foraging"),
         woodcutting: t("伐木", "Woodcutting"),
@@ -3186,6 +2538,20 @@
       }
     }
 
+    // 测试服符石特殊词条生效动作白名单：确保特殊词条严格只生效于指定动作类型
+    const SPECIAL_MODIFIER_ACTION_TYPES = {
+      abundance: new Set(['/action_types/milking', '/action_types/foraging', '/action_types/woodcutting']),
+      prosperity: new Set(['/action_types/cheesesmithing', '/action_types/crafting', '/action_types/tailoring']),
+      invigoration: new Set(['/action_types/cooking', '/action_types/brewing']),
+      conservation: new Set(['/action_types/alchemy', '/action_types/enhancing']),
+      epiphany: new Set(['/action_types/milking', '/action_types/foraging', '/action_types/woodcutting', '/action_types/cheesesmithing', '/action_types/crafting', '/action_types/tailoring', '/action_types/cooking', '/action_types/brewing', '/action_types/alchemy', '/action_types/enhancing'])
+    };
+    function isSpecialModifierActiveForAction(modifierKey, actionTypeHrid) {
+      const allowed = SPECIAL_MODIFIER_ACTION_TYPES[modifierKey];
+      if (!allowed || !actionTypeHrid) return false;
+      const clean = actionTypeHrid.replace('/action_types/', '').replace('/actions/', '').split('/')[0];
+      return allowed.has(`/action_types/${clean}`);
+    }
     class Buff {
       constructor() {
         this.artisan = 0; // "Reduces required materials during production"
@@ -3198,8 +2564,16 @@
         this.enhancing_success = 0; // "Multiplicative bonus to success rate while enhancing",
         this.gathering = 0; // "Increases gathering quantity"
         this.wisdom = 0; // "Increases experience gained"
+        this.action_experience = 0; // "Multiplicative bonus to experience gained from the action" (行动经验，与智慧乘算)
         this.processing = 0; // "Chance to instantly convert gathered resource into processed material"
         this.rare_find = 0; // "Increases rare item drop rate"
+        // 测试服符石词条新增 Buff
+        this.abundance = 0; // 丰饶: 采集资源三倍几率 (仅挤奶/采摘/伐木)
+        this.prosperity = 0; // 招财: 额外获得产物商人价格等值金币几率 (仅奶酪锻造/制作/缝纫)
+        this.invigoration = 0; // 振奋: 生效饮料效果翻倍几率 (仅烹饪/冲泡)
+        this.conservation = 0; // 节用: 保留本应消耗的催化剂/保护物几率 (仅炼金/强化)
+        this.epiphany = 0; // 顿悟: 生活行动双倍经验几率 (全部生活行动)
+        this.task_action_speed = 0; // 任务行动速度
       }
       static fromBuffs(buffs) {
         const buff = new Buff();
@@ -3220,6 +2594,9 @@
               break;
             case "/buff_types/action_speed":
               buff.action_speed += boostVal * 100;
+              break;
+            case "/buff_types/task_action_speed":
+              buff.task_action_speed += boostVal * 100;
               break;
             case "/buff_types/alchemy_success":
               buff.alchemy_success += boostVal * 100;
@@ -3244,13 +2621,38 @@
               buff.gathering += boostVal * 100;
               break;
             case "/buff_types/wisdom":
+            case "/buff_types/skilling_experience":
               buff.wisdom += boostVal * 100;
+              break;
+            case "/buff_types/action_experience":
+              buff.action_experience += boostVal * 100;
               break;
             case "/buff_types/processing":
               buff.processing += boostVal * 100;
               break;
             case "/buff_types/rare_find":
               buff.rare_find += boostVal * 100;
+              break;
+            case "/buff_types/abundance":
+              buff.abundance = Math.max(buff.abundance, boostVal * 100);
+              break;
+            case "/buff_types/prosperity":
+              buff.prosperity = Math.max(buff.prosperity, boostVal * 100);
+              break;
+            case "/buff_types/invigoration":
+              buff.invigoration = Math.max(buff.invigoration, boostVal * 100);
+              break;
+            case "/buff_types/conservation":
+              buff.conservation = Math.max(buff.conservation, boostVal * 100);
+              break;
+            case "/buff_types/epiphany":
+              buff.epiphany = Math.max(buff.epiphany, boostVal * 100);
+              break;
+            case "/buff_types/success_rate":
+            case "/buff_types/labyrinth_double_progress":
+            case "/buff_types/combat_experience":
+            case "/buff_types/combat_drop_rate":
+            case "/buff_types/expose":
               break;
             default:
               if (typeHrid.endsWith("_level")) buff.efficiency += boostVal;else console.error(`unhandled buff type - ${typeHrid}`);
@@ -3350,25 +2752,275 @@
       getGuildBuff(actionTypeHrid) {
         return this._getBuffFromCache('guild', actionTypeHrid);
       }
+      getCharacterTalismanMap() {
+        const gMap = globals.initCharacterData_characterTalismanMap;
+        if (gMap instanceof Map && gMap.size > 0) return gMap;
+        try {
+          const mwiObj = typeof getMwiObj === 'function' ? getMwiObj() : window.getMwiObj?.();
+          const memMap = mwiObj?.game?.state?.characterTalismanMap;
+          if (memMap instanceof Map && memMap.size > 0) return memMap;
+        } catch (e) {}
+        return gMap instanceof Map ? gMap : new Map();
+      }
+      getEnhanceBonusMultiplier(level) {
+        const lvl = level || 0;
+        if (globals.enhancementLevelTotalBonusMultiplierTable && globals.enhancementLevelTotalBonusMultiplierTable[lvl] !== undefined) {
+          return globals.enhancementLevelTotalBonusMultiplierTable[lvl];
+        }
+        if (globals.itemEnhanceLevelToBuffBonusMap && globals.itemEnhanceLevelToBuffBonusMap[lvl] !== undefined) {
+          return globals.itemEnhanceLevelToBuffBonusMap[lvl] / 2;
+        }
+        return lvl;
+      }
 
       /**
-       * 从指定装配的 wearableMap 中解析装备属性与 Buff 加成
-       * @param {Object} wearableMap 
-       * @param {string} actionTypeHrid 例如 "/action_types/woodcutting"
+       * 获取当前角色已穿戴腰带的符石槽位数与符石威力
        */
-      parseLoadoutEquipment(wearableMap, actionTypeHrid) {
+      getCurrentTalismanSlotAndPower() {
+        let talismanSlots = globals.initCharacterData_talismanSlots || 0;
+        let talismanPower = globals.initCharacterData_talismanPower || 0;
+        if (!talismanSlots) {
+          try {
+            const mwiObj = typeof getMwiObj === 'function' ? getMwiObj() : window.getMwiObj?.();
+            const cs = mwiObj?.game?.state?.combatUnit?.combatDetails?.combatStats;
+            if (cs) {
+              talismanSlots = cs.talismanSlots || 0;
+              talismanPower = cs.talismanPower || 0;
+            }
+          } catch (e) {}
+        }
+
+        // 若 combatUnit 尚未下发，兜底从当前已装备在腰带槽位的物品读取
+        if (!talismanSlots && Array.isArray(globals.initCharacterData_characterItems)) {
+          const beltItem = globals.initCharacterData_characterItems.find(it => it && it.itemLocationHrid === '/item_locations/belt' && (it.count === undefined || it.count > 0));
+          if (beltItem?.itemHrid) {
+            const detail = globals.initClientData_itemDetailMap?.[beltItem.itemHrid]?.equipmentDetail;
+            if (detail) {
+              const lvl = beltItem.enhancementLevel || 0;
+              const enhMult = this.getEnhanceBonusMultiplier(lvl);
+              talismanSlots = (detail.combatStats?.talismanSlots || 0) + (detail.noncombatStats?.talismanSlots || 0);
+              talismanPower = (detail.combatStats?.talismanPower || 0) + (detail.combatEnhancementBonuses?.talismanPower || 0) * enhMult + (detail.noncombatStats?.talismanPower || 0) + (detail.noncombatEnhancementBonuses?.talismanPower || 0) * enhMult;
+            }
+          }
+        }
+        return {
+          talismanSlots,
+          talismanPower
+        };
+      }
+
+      /**
+       * 计算当前已镶嵌符石在指定动作类型下的独立 Buff（用于 Tooltip 拆分「符石」行展示）
+       * @param {string} actionTypeHrid 例如 "/action_types/milking"
+       */
+      getCurrentSlottedTalismanBuff(actionTypeHrid) {
+        const buff = new Buff();
+        if (!actionTypeHrid) return buff;
+        const {
+          talismanSlots,
+          talismanPower
+        } = this.getCurrentTalismanSlotAndPower();
+        if (talismanSlots <= 0) return buff;
+        const talismanMap = this.getCharacterTalismanMap();
+        const modDetailMap = globals.initClientData_talismanModifierDetailMap || {};
+        if (!talismanMap || talismanMap.size === 0 || Object.keys(modDetailMap).length === 0) {
+          return buff;
+        }
+        const skillKey = actionTypeHrid.replace('/action_types/', '').replace('/actions/', '').split('/')[0];
+        const lSkill = (skillKey || '').toLowerCase();
+        const normalizedActionType = lSkill ? `/action_types/${lSkill}` : actionTypeHrid;
+        const isGatheringSkill = lSkill === 'milking' || lSkill === 'foraging' || lSkill === 'woodcutting';
+        const isGourmetSkill = lSkill === 'cooking' || lSkill === 'brewing';
+        const ctx = {
+          buff,
+          lSkill,
+          actionTypeHrid: normalizedActionType,
+          isGatheringSkill,
+          isGourmetSkill,
+          totalSpeed: 0,
+          totalDrinkConcentration: 0,
+          totalTaskSpeed: 0
+        };
+        const powerMultiplier = 1 + talismanPower;
+        for (const talisman of talismanMap.values()) {
+          if (!talisman || !(talisman.slotIndex >= 1 && talisman.slotIndex <= talismanSlots) || !Array.isArray(talisman.modifiers)) {
+            continue;
+          }
+          for (const mod of talisman.modifiers) {
+            if (!mod || !mod.hrid) continue;
+            const detail = modDetailMap[mod.hrid];
+            if (!detail || !Array.isArray(detail.gradeValues)) continue;
+            if (detail.targetHrid && detail.targetHrid !== '/talisman_modifier_targets/noncombat_stat') continue;
+            const gradeVal = mod.grade >= 1 && mod.grade <= detail.gradeValues.length ? detail.gradeValues[mod.grade - 1] : 0;
+            if (!gradeVal) continue;
+            const scaledVal = gradeVal * powerMultiplier;
+            for (const rawKey of detail.keys || []) {
+              this._applyNoncombatStat(rawKey, scaledVal, ctx);
+            }
+          }
+        }
+        buff.action_speed += ctx.totalSpeed * 100;
+        for (const key in buff) {
+          if (typeof buff[key] === 'number') {
+            buff[key] = Math.round((buff[key] + Number.EPSILON) * 10000) / 10000;
+          }
+        }
+        return buff;
+      }
+
+      /**
+       * 获取当前已装备状态下的特殊词条兜底值（严格按指定动作类型过滤，防止串动作）
+       * 优先读取服务器同步的 noncombatStats（已含腰带符石威力加成），不存在时回退读取已镶嵌符石
+       */
+      getFallbackSpecialModifier(modifierKey, actionTypeHrid) {
+        if (!isSpecialModifierActiveForAction(modifierKey, actionTypeHrid)) {
+          return 0;
+        }
+        const ncStats = globals.initCharacterData_noncombatStats;
+        if (ncStats && typeof ncStats[modifierKey] === 'number') {
+          return Math.round((ncStats[modifierKey] * 100 + Number.EPSILON) * 10000) / 10000;
+        }
+        const talismanBuff = this.getCurrentSlottedTalismanBuff(actionTypeHrid);
+        return talismanBuff[modifierKey] || 0;
+      }
+
+      /**
+       * 将单条非战斗属性（来自装备或符石词条）累加到目标上下文中
+       * 特殊词条严格受 isSpecialModifierActiveForAction 约束，仅对指定动作类型生效
+       */
+      _applyNoncombatStat(key, statVal, ctx) {
+        if (!statVal || !key) return;
+        const {
+          buff,
+          lSkill,
+          actionTypeHrid,
+          isGatheringSkill,
+          isGourmetSkill
+        } = ctx;
+        const lkey = String(key).toLowerCase();
+
+        // 1. 暴饮加成
+        if (lkey === 'drinkconcentration') {
+          ctx.totalDrinkConcentration += statVal;
+        }
+        // 1b. 任务速度
+        else if (lkey === 'taskspeed') {
+          ctx.totalTaskSpeed += statVal;
+        }
+        // 1c. 符石特殊词条（唯一词条：不叠加，同名只取最高值，且严格按指定动作类型生效！）
+        else if (lkey === 'abundance') {
+          if (isSpecialModifierActiveForAction('abundance', actionTypeHrid)) {
+            buff.abundance = Math.max(buff.abundance, statVal * 100);
+          }
+        } else if (lkey === 'prosperity') {
+          if (isSpecialModifierActiveForAction('prosperity', actionTypeHrid)) {
+            buff.prosperity = Math.max(buff.prosperity, statVal * 100);
+          }
+        } else if (lkey === 'invigoration') {
+          if (isSpecialModifierActiveForAction('invigoration', actionTypeHrid)) {
+            buff.invigoration = Math.max(buff.invigoration, statVal * 100);
+          }
+        } else if (lkey === 'conservation') {
+          if (isSpecialModifierActiveForAction('conservation', actionTypeHrid)) {
+            buff.conservation = Math.max(buff.conservation, statVal * 100);
+          }
+        } else if (lkey === 'epiphany') {
+          if (isSpecialModifierActiveForAction('epiphany', actionTypeHrid)) {
+            buff.epiphany = Math.max(buff.epiphany, statVal * 100);
+          }
+        }
+        // 2. 动作速度 (严格排除任务速度、战斗攻速/施法速度和其它技能速度)
+        else if (lkey === `${lSkill}speed` || lkey === 'skillingspeed' || lkey === 'actionspeed') {
+          ctx.totalSpeed += statVal;
+        }
+        // 3. 效率
+        else if (lkey === `${lSkill}efficiency` || lkey === 'skillingefficiency' || lkey === 'actionefficiency' || lkey === 'efficiency') {
+          buff.efficiency += statVal * 100;
+        }
+        // 4a. 单技能行动经验 (护符/披风/下装/星辰工具/单技能符石词条 -> 独立 Action Experience，与智慧乘算)
+        else if (lkey === `${lSkill}wisdom` || lkey === `${lSkill}experience` || lkey === `${lSkill}exp` || lkey === 'actionwisdom' || lkey === 'actionexperience') {
+          buff.action_experience += statVal * 100;
+        }
+        // 4b. 全局智慧/专业经验 (智慧项链/贤者项链/全局专业经验词条 -> 加法智慧池，严格排除 combatExperience)
+        else if (lkey === 'skillingwisdom' || lkey === 'skillingexperience' || lkey === 'wisdom' || lkey === 'experience') {
+          buff.wisdom += statVal * 100;
+        }
+        // 5. 采集 (限定只有挤奶、采摘、伐木) 与 美食 (限定只有烹饪、冲泡)
+        else if (isGatheringSkill && (lkey === `${lSkill}gathering` || lkey === `${lSkill}gather` || lkey === `${lSkill}quantity` || lkey === 'gatheringquantity' || lkey === 'skillinggathering' || lkey === 'actiongathering' || lkey === 'gathering' || lkey === 'skillinggather' || lkey === 'gather' || lkey.includes('gathering')) || isGourmetSkill && (lkey === `${lSkill}gourmet` || lkey === 'skillinggourmet' || lkey === 'actiongourmet' || lkey === 'gourmet' || lkey.includes('gourmet'))) {
+          buff.gathering += statVal * 100;
+        }
+        // 6. 加工
+        else if (lkey === `${lSkill}processing` || lkey === 'skillingprocessing' || lkey === 'actionprocessing' || lkey === 'processing') {
+          buff.processing += statVal * 100;
+        }
+        // 7. 工匠节约
+        else if (lkey === `${lSkill}artisan` || lkey === 'skillingartisan' || lkey === 'actionartisan' || lkey === 'artisan') {
+          buff.artisan += statVal * 100;
+        }
+        // 8. 稀有发现
+        else if (lkey === `${lSkill}rarefind` || lkey === 'skillingrarefind' || lkey === 'actionrarefind' || lkey === 'rarefind') {
+          buff.rare_find += statVal * 100;
+        }
+        // 9. 精华发现
+        else if (lkey === `${lSkill}essencefind` || lkey === 'skillingessencefind' || lkey === 'actionessencefind' || lkey === 'essencefind') {
+          buff.essence_find += statVal * 100;
+        }
+        // 10. 炼金成功率
+        else if (lkey === 'alchemysuccess' || lkey === 'alchemysuccessrate' || lkey === `${lSkill}success` || lkey === `${lSkill}successrate` || lkey === `${lSkill}alchemysuccess`) {
+          buff.alchemy_success += statVal * 100;
+        }
+        // 11. 强化成功率
+        else if (lkey === 'enhancingsuccess' || lkey === `${lSkill}success`) {
+          buff.enhancing_success += statVal * 100;
+        }
+      }
+
+      /**
+       * 从指定装配的 wearableMap（及测试服 talismanIdMap）中解析装备与符石词条 Buff 加成
+       * @param {Object} wearableMap
+       * @param {string} actionTypeHrid 例如 "/action_types/woodcutting"
+       * @param {Object|null} talismanIdMap 例如 { "1": 101, "2": 102 }
+       */
+      parseLoadoutEquipment(wearableMap, actionTypeHrid, talismanIdMap = null) {
         let skillKey = '';
         if (actionTypeHrid) {
           skillKey = actionTypeHrid.replace('/action_types/', '').replace('/actions/', '').split('/')[0];
         }
-        const buff = new Buff();
-        let totalSpeed = 0;
-        let totalDrinkConcentration = 0;
+        const pureEquipmentBuff = new Buff();
+        const talismanBuff = new Buff();
+        const lSkill = (skillKey || '').toLowerCase();
+        const normalizedActionType = lSkill ? `/action_types/${lSkill}` : actionTypeHrid;
+        const isGatheringSkill = lSkill === 'milking' || lSkill === 'foraging' || lSkill === 'woodcutting';
+        const isGourmetSkill = lSkill === 'cooking' || lSkill === 'brewing';
+        const eqCtx = {
+          buff: pureEquipmentBuff,
+          lSkill,
+          actionTypeHrid: normalizedActionType,
+          isGatheringSkill,
+          isGourmetSkill,
+          totalSpeed: 0,
+          totalDrinkConcentration: 0,
+          totalTaskSpeed: 0
+        };
+        const talismanCtx = {
+          buff: talismanBuff,
+          lSkill,
+          actionTypeHrid: normalizedActionType,
+          isGatheringSkill,
+          isGourmetSkill,
+          totalSpeed: 0,
+          totalDrinkConcentration: 0,
+          totalTaskSpeed: 0
+        };
         if (!wearableMap || typeof wearableMap !== 'object') {
           return {
-            buff,
-            totalSpeed,
-            totalDrinkConcentration
+            buff: new Buff(),
+            pureEquipmentBuff,
+            talismanBuff,
+            totalSpeed: 0,
+            totalDrinkConcentration: 0,
+            totalTaskSpeed: 0,
+            totalTalismanPower: 0
           };
         }
         let entries = [];
@@ -3377,9 +3029,6 @@
         } else if (typeof wearableMap === 'object') {
           entries = Object.entries(wearableMap);
         }
-        const lSkill = (skillKey || '').toLowerCase();
-        const isGatheringSkill = lSkill === 'milking' || lSkill === 'foraging' || lSkill === 'woodcutting';
-        const isGourmetSkill = lSkill === 'cooking' || lSkill === 'brewing';
 
         // 预先一次性构建 物品 -> 最高强化等级 映射，避免对每个装备槽位重复全量扫描背包
         const inventoryMaxEnhanceMap = new Map();
@@ -3408,6 +3057,8 @@
             }
           }
         } catch (e) {}
+        let talismanSlots = 0;
+        let totalTalismanPower = 0;
         for (const [locKey, rawVal] of entries) {
           if (!rawVal) continue;
 
@@ -3449,57 +3100,25 @@
           if (!item?.equipmentDetail) continue;
           const baseStats = item.equipmentDetail.noncombatStats || item.equipmentDetail.nonCombatStats || {};
           const bonusStats = item.equipmentDetail.noncombatEnhancementBonuses || item.equipmentDetail.nonCombatEnhancementBonuses || {};
-          const enhanceMultiplier = globals.itemEnhanceLevelToBuffBonusMap && globals.itemEnhanceLevelToBuffBonusMap[enhanceLevel] !== undefined ? globals.itemEnhanceLevelToBuffBonusMap[enhanceLevel] / 2 : enhanceLevel;
+          const combatStats = item.equipmentDetail.combatStats || {};
+          const combatBonusStats = item.equipmentDetail.combatEnhancementBonuses || {};
+          const enhanceMultiplier = this.getEnhanceBonusMultiplier(enhanceLevel);
+
+          // 读取腰带等装备提供的符石槽位数与符石威力 (talismanSlots / talismanPower)
+          const slotAdd = (combatStats.talismanSlots || 0) + (baseStats.talismanSlots || 0);
+          if (slotAdd > 0) talismanSlots += slotAdd;
+          const powerAdd = (combatStats.talismanPower || 0) + (combatBonusStats.talismanPower || 0) * enhanceMultiplier + (baseStats.talismanPower || 0) + (bonusStats.talismanPower || 0) * enhanceMultiplier;
+          if (powerAdd) totalTalismanPower += powerAdd;
           const allKeys = new Set([...Object.keys(baseStats), ...Object.keys(bonusStats)]);
+
+          // 若装备仅在 combatStats 中携带暴饮加成 (drinkConcentration)，补读一次防止漏算
+          if (!allKeys.has('drinkConcentration') && (combatStats.drinkConcentration || combatBonusStats.drinkConcentration)) {
+            eqCtx.totalDrinkConcentration += (combatStats.drinkConcentration || 0) + (combatBonusStats.drinkConcentration || 0) * enhanceMultiplier;
+          }
           for (const key of allKeys) {
             const statVal = (baseStats[key] || 0) + (bonusStats[key] || 0) * enhanceMultiplier;
             if (!statVal) continue;
-            const lkey = key.toLowerCase();
-
-            // 1. 暴饮加成
-            if (lkey === 'drinkconcentration') {
-              totalDrinkConcentration += statVal;
-            }
-            // 2. 动作速度 (严格排除任务速度、战斗攻速/施法速度和其它技能速度)
-            else if (lkey === `${lSkill}speed` || lkey === 'skillingspeed' || lkey === 'actionspeed') {
-              totalSpeed += statVal;
-            }
-            // 3. 效率
-            else if (lkey === `${lSkill}efficiency` || lkey === 'skillingefficiency' || lkey === 'actionefficiency' || lkey === 'efficiency') {
-              buff.efficiency += statVal * 100;
-            }
-            // 4. 经验/智慧 (严格排除战斗经验 combatExperience)
-            else if (lkey === `${lSkill}wisdom` || lkey === `${lSkill}experience` || lkey === `${lSkill}exp` || lkey === 'skillingwisdom' || lkey === 'skillingexperience' || lkey === 'actionwisdom' || lkey === 'actionexperience' || lkey === 'wisdom' || lkey === 'experience') {
-              buff.wisdom += statVal * 100;
-            }
-            // 5. 采集 (限定只有挤奶、采摘、伐木) 与 美食 (限定只有烹饪、冲泡)
-            else if (isGatheringSkill && (lkey === `${lSkill}gathering` || lkey === `${lSkill}gather` || lkey === `${lSkill}quantity` || lkey === 'skillinggathering' || lkey === 'actiongathering' || lkey === 'gathering' || lkey === 'skillinggather' || lkey === 'gather' || lkey.includes('gathering')) || isGourmetSkill && (lkey === `${lSkill}gourmet` || lkey === 'skillinggourmet' || lkey === 'actiongourmet' || lkey === 'gourmet' || lkey.includes('gourmet'))) {
-              buff.gathering += statVal * 100;
-            }
-            // 6. 加工
-            else if (lkey === `${lSkill}processing` || lkey === 'skillingprocessing' || lkey === 'actionprocessing' || lkey === 'processing') {
-              buff.processing += statVal * 100;
-            }
-            // 7. 工匠节约
-            else if (lkey === `${lSkill}artisan` || lkey === 'skillingartisan' || lkey === 'actionartisan' || lkey === 'artisan') {
-              buff.artisan += statVal * 100;
-            }
-            // 8. 稀有发现
-            else if (lkey === `${lSkill}rarefind` || lkey === 'skillingrarefind' || lkey === 'actionrarefind' || lkey === 'rarefind') {
-              buff.rare_find += statVal * 100;
-            }
-            // 9. 精华发现
-            else if (lkey === `${lSkill}essencefind` || lkey === 'skillingessencefind' || lkey === 'actionessencefind' || lkey === 'essencefind') {
-              buff.essence_find += statVal * 100;
-            }
-            // 10. 炼金成功率
-            else if (lkey === 'alchemysuccess' || lkey === 'alchemysuccessrate' || lkey === `${lSkill}success` || lkey === `${lSkill}successrate` || lkey === `${lSkill}alchemysuccess`) {
-              buff.alchemy_success += statVal * 100;
-            }
-            // 11. 强化成功率
-            else if (lkey === 'enhancingsuccess' || lkey === `${lSkill}success`) {
-              buff.enhancing_success += statVal * 100;
-            }
+            this._applyNoncombatStat(key, statVal, eqCtx);
           }
 
           // 解析装备附带的特殊/非战斗 Buff
@@ -3507,27 +3126,76 @@
           if (Array.isArray(specialBuffs) && specialBuffs.length > 0) {
             const bonusBuff = Buff.fromBuffs(specialBuffs);
             for (const k in bonusBuff) {
-              if (typeof bonusBuff[k] === 'number') {
+              if (typeof bonusBuff[k] === 'number' && bonusBuff[k] !== 0) {
                 if (k === 'gathering') {
                   if (isGatheringSkill || isGourmetSkill) {
-                    buff[k] = (buff[k] || 0) + bonusBuff[k];
+                    pureEquipmentBuff[k] = (pureEquipmentBuff[k] || 0) + bonusBuff[k];
+                  }
+                } else if (k in SPECIAL_MODIFIER_ACTION_TYPES) {
+                  if (isSpecialModifierActiveForAction(k, normalizedActionType)) {
+                    pureEquipmentBuff[k] = Math.max(pureEquipmentBuff[k] || 0, bonusBuff[k]);
                   }
                 } else {
-                  buff[k] = (buff[k] || 0) + bonusBuff[k];
+                  pureEquipmentBuff[k] = (pureEquipmentBuff[k] || 0) + bonusBuff[k];
                 }
               }
             }
           }
         }
-        for (const key in buff) {
-          if (typeof buff[key] === 'number') {
-            buff[key] = Math.round((buff[key] + Number.EPSILON) * 100) / 100;
+
+        // 解析装配中镶嵌的符石词条（仅在腰带提供有效槽位时生效，并乘以符石威力 1 + totalTalismanPower）
+        if (talismanSlots > 0 && talismanIdMap && typeof talismanIdMap === 'object') {
+          const talismanMap = this.getCharacterTalismanMap();
+          const modDetailMap = globals.initClientData_talismanModifierDetailMap || {};
+          const powerMultiplier = 1 + totalTalismanPower;
+          for (let slotIdx = 1; slotIdx <= talismanSlots; slotIdx++) {
+            const rawTid = talismanIdMap instanceof Map ? talismanIdMap.get(slotIdx) || talismanIdMap.get(String(slotIdx)) : talismanIdMap[slotIdx] || talismanIdMap[String(slotIdx)];
+            if (!rawTid) continue;
+            const talisman = talismanMap.get(rawTid) || talismanMap.get(Number(rawTid)) || talismanMap.get(String(rawTid));
+            if (!talisman || !Array.isArray(talisman.modifiers)) continue;
+            for (const mod of talisman.modifiers) {
+              if (!mod || !mod.hrid) continue;
+              const detail = modDetailMap[mod.hrid];
+              if (!detail || !Array.isArray(detail.gradeValues)) continue;
+              if (detail.targetHrid && detail.targetHrid !== '/talisman_modifier_targets/noncombat_stat') continue;
+              const gradeVal = mod.grade >= 1 && mod.grade <= detail.gradeValues.length ? detail.gradeValues[mod.grade - 1] : 0;
+              if (!gradeVal) continue;
+              const scaledVal = gradeVal * powerMultiplier;
+              for (const rawKey of detail.keys || []) {
+                this._applyNoncombatStat(rawKey, scaledVal, talismanCtx);
+              }
+            }
+          }
+        }
+
+        // 分别计算纯装备 Buff、纯符石 Buff 与合并总 Buff（特殊词条不叠加，只取最高值）
+        const combinedBuff = new Buff();
+        for (const key in combinedBuff) {
+          if (typeof combinedBuff[key] === 'number') {
+            const mergedVal = key in SPECIAL_MODIFIER_ACTION_TYPES ? Math.max(pureEquipmentBuff[key] || 0, talismanBuff[key] || 0) : (pureEquipmentBuff[key] || 0) + (talismanBuff[key] || 0);
+            combinedBuff[key] = Math.round((mergedVal + Number.EPSILON) * 10000) / 10000;
+          }
+        }
+        pureEquipmentBuff.action_speed = Math.round((eqCtx.totalSpeed * 100 + (pureEquipmentBuff.action_speed || 0) + Number.EPSILON) * 10000) / 10000;
+        talismanBuff.action_speed = Math.round((talismanCtx.totalSpeed * 100 + (talismanBuff.action_speed || 0) + Number.EPSILON) * 10000) / 10000;
+        for (const key in pureEquipmentBuff) {
+          if (typeof pureEquipmentBuff[key] === 'number') {
+            pureEquipmentBuff[key] = Math.round((pureEquipmentBuff[key] + Number.EPSILON) * 10000) / 10000;
+          }
+        }
+        for (const key in talismanBuff) {
+          if (typeof talismanBuff[key] === 'number') {
+            talismanBuff[key] = Math.round((talismanBuff[key] + Number.EPSILON) * 10000) / 10000;
           }
         }
         return {
-          buff,
-          totalSpeed,
-          totalDrinkConcentration
+          buff: combinedBuff,
+          pureEquipmentBuff,
+          talismanBuff,
+          totalSpeed: eqCtx.totalSpeed + talismanCtx.totalSpeed,
+          totalDrinkConcentration: eqCtx.totalDrinkConcentration + talismanCtx.totalDrinkConcentration,
+          totalTaskSpeed: eqCtx.totalTaskSpeed + talismanCtx.totalTaskSpeed,
+          totalTalismanPower
         };
       }
 
@@ -3613,7 +3281,7 @@
       if (!list || list.length === 0) {
         try {
           const mwiObj = typeof getMwiObj === 'function' ? getMwiObj() : window.getMwiObj?.();
-          list = getFromMap(mwiObj?.game?.state?.actionTypeDrinkSlotsMap);
+          list = getFromMap(mwiObj?.game?.state?.actionTypeDrinkSlotsDict || mwiObj?.game?.state?.actionTypeDrinkSlotsMap);
         } catch (e) {}
       }
       return list || [];
@@ -3784,7 +3452,7 @@
       if (selectedLoadoutId) {
         try {
           const mwiObj = typeof getMwiObj === 'function' ? getMwiObj() : window.getMwiObj?.();
-          const memMap = mwiObj?.game?.state?.characterLoadoutMap || mwiObj?.game?.state?.actionPresetsMap;
+          const memMap = mwiObj?.game?.state?.characterLoadoutDict || mwiObj?.game?.state?.characterLoadoutMap || mwiObj?.game?.state?.actionPresetsMap;
           if (memMap) {
             if (memMap instanceof Map) {
               selectedLoadout = memMap.get(selectedLoadoutId) || memMap.get(Number(selectedLoadoutId)) || memMap.get(String(selectedLoadoutId));
@@ -3807,16 +3475,22 @@
       if (!baseCtx) {
         let drinkConcentrationRate = globals.initCharacterData_noncombatStats?.drinkConcentration || 0;
         let equipmentBuff = buffs.getEquipmentBuff(actionType);
+        let displayEquipmentBuff = equipmentBuff;
+        let displayTalismanBuff = new Buff();
         let teaBuffs = Object.assign(new Buff(), buffs.getTeaBuffs(actionType));
         let drinksList = getCurrentDrinkSlots(actionType);
+        let loadoutTaskSpeed = null;
         if (selectedLoadout) {
-          // 1. 从指定装配中解析装备属性与 Buff
-          const parsedEq = buffs.parseLoadoutEquipment(selectedLoadout.wearableMap, actionType);
+          // 1. 从指定装配中解析装备与符石词条 Buff（含腰带符石槽位与符石威力，同时保留纯装备与纯符石拆分结果）
+          const parsedEq = buffs.parseLoadoutEquipment(selectedLoadout.wearableMap, actionType, selectedLoadout.talismanIdMap);
           equipmentBuff = parsedEq.buff;
           equipmentBuff.action_speed = parsedEq.totalSpeed * 100 + (parsedEq.buff.action_speed || 0);
+          displayEquipmentBuff = parsedEq.pureEquipmentBuff || equipmentBuff;
+          displayTalismanBuff = parsedEq.talismanBuff || new Buff();
           if (parsedEq.totalDrinkConcentration > 0) {
             drinkConcentrationRate = parsedEq.totalDrinkConcentration;
           }
+          loadoutTaskSpeed = parsedEq.totalTaskSpeed || 0;
 
           // 2. 从指定装配中解析茶水 Buff (若装配中茶水为空，则自动回退至当前行动配置的茶水)
           const hasLoadoutDrinks = Array.isArray(selectedLoadout.drinkItemHrids) && selectedLoadout.drinkItemHrids.some(h => !!h);
@@ -3825,21 +3499,42 @@
             teaBuffs = parsedDrinks.buff;
             drinksList = parsedDrinks.drinksList;
           }
-        } else if (drinksList.length > 0) {
-          // 未指定装配时，从当前动作槽位配置的茶水中解析完整 Buff（确保催化茶/智慧茶/效率茶及暴饮加成 100% 同步）
-          const drinkHrids = drinksList.map(d => typeof d === 'string' ? d : d?.itemHrid || d?.drinkHrid || d?.drinkItemHrid || d?.hrid).filter(Boolean);
-          if (drinkHrids.length > 0) {
-            const parsedDrinks = buffs.parseLoadoutDrinks(drinkHrids, actionType, drinkConcentrationRate);
-            for (const key in parsedDrinks.buff) {
-              if (typeof parsedDrinks.buff[key] === 'number' && parsedDrinks.buff[key] > 0) {
-                teaBuffs[key] = Math.max(teaBuffs[key] || 0, parsedDrinks.buff[key]);
-              }
+        } else {
+          // 当前穿戴模式：服务端 equipmentActionTypeBuffsMap 已合并装备与符石；按当前已镶嵌符石拆分为「装备」和「符石」两行展示，保证两者之和严格等于服务端总值
+          const rawTalismanBuff = buffs.getCurrentSlottedTalismanBuff(actionType);
+          const pureEq = new Buff();
+          const splitTalisman = new Buff();
+          for (const key in equipmentBuff) {
+            if (typeof equipmentBuff[key] !== 'number') continue;
+            const combinedVal = equipmentBuff[key] || 0;
+            const talVal = rawTalismanBuff[key] || 0;
+            if (talVal > 0 && combinedVal > 0) {
+              const clampedTal = Math.min(talVal, combinedVal);
+              splitTalisman[key] = Math.round((clampedTal + Number.EPSILON) * 10000) / 10000;
+              pureEq[key] = Math.round((combinedVal - clampedTal + Number.EPSILON) * 10000) / 10000;
+            } else {
+              splitTalisman[key] = 0;
+              pureEq[key] = combinedVal;
             }
-            drinksList = parsedDrinks.drinksList;
+          }
+          displayEquipmentBuff = pureEq;
+          displayTalismanBuff = splitTalisman;
+          if (drinksList.length > 0) {
+            // 未指定装配时，从当前动作槽位配置的茶水中解析完整 Buff（确保催化茶/智慧茶/效率茶及暴饮加成 100% 同步）
+            const drinkHrids = drinksList.map(d => typeof d === 'string' ? d : d?.itemHrid || d?.drinkHrid || d?.drinkItemHrid || d?.hrid).filter(Boolean);
+            if (drinkHrids.length > 0) {
+              const parsedDrinks = buffs.parseLoadoutDrinks(drinkHrids, actionType, drinkConcentrationRate);
+              for (const key in parsedDrinks.buff) {
+                if (typeof parsedDrinks.buff[key] === 'number' && parsedDrinks.buff[key] > 0) {
+                  teaBuffs[key] = Math.max(teaBuffs[key] || 0, parsedDrinks.buff[key]);
+                }
+              }
+              drinksList = parsedDrinks.drinksList;
+            }
           }
         }
 
-        // 茶(饮品)效率和支出计算
+        // 茶(饮品)效率和支出计算（振奋不增加茶水消耗量，仅倍增茶水效果）
         teaBuffs.concentration = 1 + drinkConcentrationRate;
         const drinksConsumedHourAskPrice = {
           ask: 0,
@@ -3866,9 +3561,41 @@
         const guildBuff = buffs.getGuildBuff(actionType); // 获取公会 Buff
         const houseBuff = buffs.getHouseBuff(actionType); // 房子效率
 
+        // --- 测试服符石特殊词条汇总（唯一词条：不叠加，同名只取最高值；严格按指定动作类型过滤，非指定动作强制为 0） ---
+        const resolveSpecialModifier = modKey => {
+          if (!isSpecialModifierActiveForAction(modKey, actionType)) return 0;
+          const maxVal = Math.max(equipmentBuff[modKey] || 0, teaBuffs[modKey] || 0, communityBuff[modKey] || 0, houseBuff[modKey] || 0, achievementBuff[modKey] || 0, personalBuff[modKey] || 0, mooPassBuff[modKey] || 0, guildBuff[modKey] || 0);
+          if (!selectedLoadout) {
+            const fallback = buffs.getFallbackSpecialModifier(modKey, actionType);
+            return Math.max(maxVal, fallback);
+          }
+          return maxVal;
+        };
+        const effectiveAbundance = resolveSpecialModifier('abundance'); // 丰饶：仅挤奶/采摘/伐木
+        const effectiveProsperity = resolveSpecialModifier('prosperity'); // 招财：仅奶酪锻造/制作/缝纫
+        const effectiveInvigoration = resolveSpecialModifier('invigoration'); // 振奋：仅烹饪/冲泡
+        const actionTypeConservation = resolveSpecialModifier('conservation'); // 节用：仅炼金/强化（需在动作层再校验催化剂）
+        const effectiveEpiphany = resolveSpecialModifier('epiphany'); // 顿悟：全部生活行动
+
+        // 振奋 (Invigoration)：烹饪或冲泡时，有 p% 几率使该次行动生效饮料效果翻倍 -> 期望效果倍率 (1 + p/100)，不增加消耗量
+        let effectiveTeaBuffs = teaBuffs;
+        if (effectiveInvigoration > 0) {
+          const invMult = 1 + effectiveInvigoration / 100;
+          const scaled = Object.assign(new Buff(), teaBuffs);
+          const skipScaleKeys = new Set(['concentration', 'abundance', 'prosperity', 'invigoration', 'conservation', 'epiphany']);
+          for (const k in scaled) {
+            if (!skipScaleKeys.has(k) && typeof scaled[k] === 'number' && scaled[k] !== 0) {
+              scaled[k] = Math.round((scaled[k] * invMult + Number.EPSILON) * 10000) / 10000;
+            }
+          }
+          scaled.concentration = teaBuffs.concentration;
+          effectiveTeaBuffs = scaled;
+        }
         baseCtx = {
           equipmentBuff,
-          teaBuffs,
+          displayEquipmentBuff,
+          displayTalismanBuff,
+          teaBuffs: effectiveTeaBuffs,
           drinksList,
           drinkItems,
           drinksConsumedHourAskPrice,
@@ -3878,12 +3605,20 @@
           mooPassBuff,
           guildBuff,
           houseBuff,
-          drinkConcentrationRate
+          drinkConcentrationRate,
+          loadoutTaskSpeed,
+          effectiveAbundance,
+          effectiveProsperity,
+          effectiveInvigoration,
+          actionTypeConservation,
+          effectiveEpiphany
         };
         baseBuffCache.set(baseCacheKey, baseCtx);
       }
       const {
         equipmentBuff,
+        displayEquipmentBuff,
+        displayTalismanBuff,
         teaBuffs,
         drinksList,
         drinkItems,
@@ -3894,9 +3629,17 @@
         mooPassBuff,
         guildBuff,
         houseBuff,
-        drinkConcentrationRate
+        drinkConcentrationRate,
+        loadoutTaskSpeed,
+        effectiveAbundance,
+        effectiveProsperity,
+        effectiveInvigoration,
+        actionTypeConservation,
+        effectiveEpiphany
       } = baseCtx;
-      const scrollSimulation = simulateScrolls ? applyScrollSimulation(actualPersonalBuff, actionType) : { buff: actualPersonalBuff, missing: [] };
+      const scrollSimulation = simulateScrolls
+        ? applyScrollSimulation(actualPersonalBuff, actionType)
+        : { buff: actualPersonalBuff, missing: [] };
       const personalBuff = scrollSimulation.buff;
 
       // 等级碾压提高效率（人物等级不及最低要求等级时，按最低要求等级计算）
@@ -3979,6 +3722,7 @@
         ask: 0,
         bid: 0
       };
+      const effectiveConservation = isAlchemy && catalystHrid ? actionTypeConservation : 0;
       if (isProduction) {
         inputItems = (action.inputItems || []).map(item => ({
           ...item
@@ -4003,7 +3747,6 @@
           totalResourcesPricePerAction.ask += valuation?.ask || 0;
           totalResourcesPricePerAction.bid += valuation?.bid || 0;
           const upgradedItem = {
-            itemHrid: action.upgradeItemHrid,
             name: getItemName(action.upgradeItemHrid),
             ...(valuation || {}),
             count: 1
@@ -4011,15 +3754,16 @@
           inputItems.push(upgradedItem);
         }
 
-        // 催化剂期望成本 (催化剂仅在动作成功时被消耗)
+        // 催化剂期望成本 (催化剂仅在动作成功时被消耗；节用 Conservation 特殊词条有几率保留本应消耗的催化剂)
         if (isAlchemy && catalystHrid) {
           const catValuation = getItemValuation(catalystHrid, marketJson);
-          totalResourcesPricePerAction.ask += (catValuation?.ask || 0) * alchemySuccessRate;
-          totalResourcesPricePerAction.bid += (catValuation?.bid || 0) * alchemySuccessRate;
+          const catalystConsumeRate = alchemySuccessRate * Math.max(0, 1 - effectiveConservation / 100);
+          totalResourcesPricePerAction.ask += (catValuation?.ask || 0) * catalystConsumeRate;
+          totalResourcesPricePerAction.bid += (catValuation?.bid || 0) * catalystConsumeRate;
           inputItems.push({
             name: catalystName,
             itemHrid: catalystHrid,
-            count: alchemySuccessRate,
+            count: catalystConsumeRate,
             ask: catValuation?.ask || 0,
             bid: catValuation?.bid || 0
           });
@@ -4039,7 +3783,14 @@
       let taskSpeedPercent = 0;
       let taskSpeedMultiplier = 1;
       if (isInTaskList && enableTaskSpeed) {
-        const taskSpeedVal = globals.initCharacterData_noncombatStats?.taskSpeed || 0;
+        let taskSpeedVal = selectedLoadout ? loadoutTaskSpeed || 0 : globals.initCharacterData_noncombatStats?.taskSpeed || 0;
+        if (!selectedLoadout && !taskSpeedVal && Array.isArray(globals.initCharacterData_equipmentTaskActionBuffs)) {
+          for (const b of globals.initCharacterData_equipmentTaskActionBuffs) {
+            if (b?.typeHrid === '/buff_types/task_action_speed') {
+              taskSpeedVal += (b.flatBoost || 0) + (b.ratioBoost || 0);
+            }
+          }
+        }
         if (taskSpeedVal > 0) {
           if (taskSpeedVal < 1) {
             taskSpeedPercent = taskSpeedVal * 100;
@@ -4075,11 +3826,16 @@
       // --- 新增：每小时经验值计算 ---
       // 1. 获取基础经验值
       const baseExpGain = action.experienceGain?.value ?? 0;
-      // 2. 计算总 Wisdom 加成 (加法堆叠)
+      // 2. 计算总 Wisdom 加成 (加法堆叠) 与独立 Action Experience 加成 (与 Wisdom 乘算)
       const totalWisdomBuff = (teaBuffs.wisdom || 0) + (communityBuff.wisdom || 0) + (equipmentBuff.wisdom || 0) + (houseBuff.wisdom || 0) + (achievementBuff.wisdom || 0) + (personalBuff.wisdom || 0) + (mooPassBuff.wisdom || 0) + (guildBuff.wisdom || 0);
+      const totalActionExpBuff = (teaBuffs.action_experience || 0) + (communityBuff.action_experience || 0) + (equipmentBuff.action_experience || 0) + (houseBuff.action_experience || 0) + (achievementBuff.action_experience || 0) + (personalBuff.action_experience || 0) + (mooPassBuff.action_experience || 0) + (guildBuff.action_experience || 0);
 
-      // 3. 计算单次动作经验值 (炼金失败获得 10% 经验)
-      const expPerAction = isAlchemy ? Math.round((alchemySuccessRate * baseExpGain + (1 - alchemySuccessRate) * 0.1 * baseExpGain) * (1 + totalWisdomBuff / 100) * 10) / 10 : Math.round((1 + totalWisdomBuff / 100) * baseExpGain * 10) / 10;
+      // 3. 计算单次动作经验值：官方公式 (1 + Wisdom) * (1 + ActionExperience)；炼金失败获得 10% 经验；顿悟 Epiphany 再乘以 (1 + p/100)
+      const expMultiplier = (1 + totalWisdomBuff / 100) * (1 + totalActionExpBuff / 100);
+      const epiphanyMultiplier = 1 + effectiveEpiphany / 100;
+      const rawExpPerAction = isAlchemy ? (alchemySuccessRate * baseExpGain + (1 - alchemySuccessRate) * 0.1 * baseExpGain) * expMultiplier : baseExpGain * expMultiplier;
+      const baseExpPerAction = Math.round(rawExpPerAction * 10) / 10;
+      const expPerAction = Math.round(rawExpPerAction * epiphanyMultiplier * 10) / 10;
       // 4. 计算每小时经验值
       const expPerHour = expPerAction * actionPerHour;
       const outputItems = [];
@@ -4091,10 +3847,12 @@
         nonTaxBid: 0
       };
       let productionQuantityBuf = 1.0;
+      let prosperityCoinsPerAction = 0;
       if (isProduction) {
         // 烹饪和冲泡技能支持美食(Gourmet)额外免费产出，炼金应用成功率期望产出，其他制造业产出固定为 100%
         const isGourmetSkill = actionType === '/action_types/cooking' || actionType === '/action_types/brewing';
         productionQuantityBuf = isGourmetSkill ? (100 + teaBuffs.gathering + (equipmentBuff.gathering || 0) + communityBuff.gathering + achievementBuff.gathering + personalBuff.gathering + guildBuff.gathering) / 100 : isAlchemy ? alchemySuccessRate : 1.0;
+        let vendorValuePerAction = 0;
         for (const output of action.outputItems) {
           // 如果是转化动作且该产物是原料自身，则该产物已被用于抵扣原料消耗，产物列表中扣除抵扣部分以避免重复计算
           let effectiveCount = output.count;
@@ -4112,16 +3870,38 @@
             basicOutputValuationPerAction.bid += valuation.bid * countWithMultiplier;
           }
           outputItems.push({
-            itemHrid: output.itemHrid,
             name: getItemName(output.itemHrid),
             ...valuation,
             count: countWithMultiplier
+          });
+          if (effectiveProsperity > 0) {
+            const sellPrice = globals.initClientData_itemDetailMap?.[output.itemHrid]?.sellPrice || 0;
+            vendorValuePerAction += countWithMultiplier * sellPrice;
+          }
+        }
+
+        // 招财 (Prosperity) 特殊词条：仅奶酪锻造/制作/缝纫，有 p% 几率额外获得与产出物品商人价格等值的免税金币
+        if (effectiveProsperity > 0 && vendorValuePerAction > 0) {
+          prosperityCoinsPerAction = vendorValuePerAction * (effectiveProsperity / 100);
+          basicOutputValuationPerAction.nonTaxAsk += prosperityCoinsPerAction;
+          basicOutputValuationPerAction.nonTaxBid += prosperityCoinsPerAction;
+          outputItems.push({
+            itemHrid: '/items/coin',
+            name: `${getItemName('/items/coin')} (${t('招财', 'Prosperity')})`,
+            ask: 1,
+            bid: 1,
+            medianAsk: 1,
+            medianBid: 1,
+            count: prosperityCoinsPerAction,
+            isNonTax: true,
+            isProsperityCoin: true
           });
         }
       } else {
         const totalProcessingBuff = (teaBuffs.processing || 0) + (equipmentBuff.processing || 0) + (guildBuff.processing || 0) + (communityBuff.processing || 0) + (houseBuff.processing || 0) + (achievementBuff.processing || 0) + (personalBuff.processing || 0);
         const totalGatheringBuff = (teaBuffs.gathering || 0) + (equipmentBuff.gathering || 0) + (communityBuff.gathering || 0) + (achievementBuff.gathering || 0) + (personalBuff.gathering || 0) + (houseBuff.gathering || 0) + (guildBuff.gathering || 0);
-        const dropInfo = getDropTableInfomation(action.dropTable, marketJson, totalProcessingBuff, totalGatheringBuff);
+        // 丰饶 (Abundance) 特殊词条：仅采集动作（挤奶/采摘/伐木），有 p% 几率使采集资源变为三倍
+        const dropInfo = getDropTableInfomation(action.dropTable, marketJson, totalProcessingBuff, totalGatheringBuff, effectiveAbundance);
         basicOutputValuationPerAction.ask = dropInfo.ask || 0;
         basicOutputValuationPerAction.bid = dropInfo.bid || 0;
         outputItems.push(...(dropInfo.dropItems || []));
@@ -4136,6 +3916,19 @@
       const costPerItem = materialCostPerItem + drinkCostPerItem;
 
       // 精华掉落 (Essence Find: 包含装备与公会加成)
+      const sideOutputItems = [];
+      if (prosperityCoinsPerAction > 0) {
+        sideOutputItems.push({
+          itemHrid: '/items/coin',
+          name: `${getItemName('/items/coin')} (${t('招财', 'Prosperity')})`,
+          ask: 1,
+          bid: 1,
+          medianAsk: 1,
+          medianBid: 1,
+          count: prosperityCoinsPerAction,
+          isNonTax: true
+        });
+      }
       const essenceOutputValuationPerAction = Array.isArray(action?.essenceDropTable) ? getDropTableInfomation(action.essenceDropTable, marketJson) : {
         ask: 0,
         bid: 0
@@ -4144,7 +3937,13 @@
         const quantityBuf = (100 + equipmentBuff.essence_find + guildBuff.essence_find) / 100;
         essenceOutputValuationPerAction.ask *= quantityBuf;
         essenceOutputValuationPerAction.bid *= quantityBuf;
-        essenceOutputValuationPerAction.dropItems.forEach(item => item.count *= quantityBuf);
+        essenceOutputValuationPerAction.dropItems.forEach(item => {
+          item.count *= quantityBuf;
+          sideOutputItems.push({
+            ...item,
+            isNonTax: false
+          });
+        });
         outputItems.push(...essenceOutputValuationPerAction.dropItems);
       }
 
@@ -4157,7 +3956,13 @@
         const quantityBuf = (100 + houseBuff.rare_find + equipmentBuff.rare_find + achievementBuff.rare_find + personalBuff.rare_find + guildBuff.rare_find) / 100;
         rareOutputValuationPerAction.ask *= quantityBuf;
         rareOutputValuationPerAction.bid *= quantityBuf;
-        rareOutputValuationPerAction.dropItems.forEach(item => item.count *= quantityBuf);
+        rareOutputValuationPerAction.dropItems.forEach(item => {
+          item.count *= quantityBuf;
+          sideOutputItems.push({
+            ...item,
+            isNonTax: false
+          });
+        });
         outputItems.push(...rareOutputValuationPerAction.dropItems);
       }
 
@@ -4169,14 +3974,13 @@
         bid: (bidTaxed * 0.96 + basicOutputValuationPerAction.nonTaxBid) * actionPerHour
       };
 
-      // 更新各物品每小时的具体数量
+      // 更新各物品每小时的具体数量（独立克隆饮品条目，避免同一技能多个动作共享 baseCtx.drinkItems 发生 count 互相覆盖）
       inputItems.forEach(item => item.countPerHour = item.count * actionPerHour);
-      const materialInputItems = inputItems.slice();
-      const consumedDrinkItems = drinkItems.map(item => ({
+      const actionDrinkItems = drinkItems.map(item => ({
         ...item,
-        count: item.countPerHour / actionPerHour
+        count: actionPerHour > 0 ? item.countPerHour / actionPerHour : 0
       }));
-      inputItems.push(...consumedDrinkItems);
+      inputItems.push(...actionDrinkItems);
       outputItems.forEach(item => item.countPerHour = item.count * actionPerHour);
 
       // 每小时利润
@@ -4189,8 +3993,6 @@
         skillHrid: action.levelRequirement?.skillHrid,
         // 新增：用于匹配经验条
         inputItems,
-        materialInputItems,
-        consumedDrinkItems,
         outputItems,
         actionPerHour,
         expendPerHour,
@@ -4199,22 +4001,34 @@
         expPerHour,
         // 每小时经验
         expPerAction,
-        // 单次动作经验
+        // 单次动作经验（含顿悟期望）
+        baseExpPerAction,
+        // 单次常规经验（不含顿悟，与游戏面板一致）
         costPerItem,
         // 单件自用成本 (不计税率)
         materialCostPerItem,
         // 单件原料成本
         drinkCostPerItem,
         // 单件茶水成本
-
+        primaryOutputCountPerAction: outputCountPerAction,
+        productionQuantityBuf,
+        artisanRate: teaBuffs.artisan || 0,
+        drinksConsumedHourAskPrice: {
+          ...drinksConsumedHourAskPrice
+        },
+        drinkItems: actionDrinkItems,
+        sideOutputItems,
         baseTimePerActionSec,
         totalEffBuff,
         // 导出总效率用于后续阶梯计算
+        totalWisdomBuff,
+        totalActionExpBuff,
         levelEffBuff,
         teaBuffs,
         communityBuff,
         houseBuff,
-        equipmentBuff,
+        equipmentBuff: displayEquipmentBuff,
+        talismanBuff: displayTalismanBuff,
         achievementBuff,
         personalBuff,
         mooPassBuff,
@@ -4229,148 +4043,950 @@
         catalystMode,
         catalystName,
         catalystIcon,
-        catalystBonusText
+        catalystBonusText,
+        specialModifiers: {
+          abundance: effectiveAbundance,
+          prosperity: effectiveProsperity,
+          invigoration: effectiveInvigoration,
+          conservation: effectiveConservation,
+          epiphany: effectiveEpiphany,
+          prosperityCoinsPerAction
+        }
       };
     }
 
-    // 冲泡连做：只沿“升级自”连接，普通配料按市场价购入；最多三步，一步方案始终保留。
+    // Automatic brewing cards use the upstream steady-state evaluator.
+    // Only upgradeItemHrid is expanded; ordinary ingredients stay market inputs.
     function getBrewingProfitEntries(actions, marketJson) {
-      const producers = new Map();
+      const byItem = new Map();
       const results = new Map();
       for (const action of actions) {
-        results.set(action.hrid, ProfitCaculation(action, marketJson, true));
-        const primary = action.outputItems?.[0];
-        if (!primary?.itemHrid || !(primary.count > 0)) continue;
-        if (!producers.has(primary.itemHrid)) producers.set(primary.itemHrid, []);
-        producers.get(primary.itemHrid).push(action);
+        const output = action.outputItems?.[0];
+        if (output?.itemHrid && output.count > 0) byItem.set(output.itemHrid, action);
       }
+      const getStepResult = action => {
+        if (!results.has(action.hrid)) results.set(action.hrid, ProfitCaculation(action, marketJson, true));
+        return results.get(action.hrid);
+      };
       const entries = [];
-      const seen = new Set();
-      function addChain(chain) {
-        const key = chain.map(action => action.hrid).join('>');
-        if (seen.has(key)) return;
-        seen.add(key);
-        const action = chain[chain.length - 1];
-        const result = chain.length === 1 ? results.get(action.hrid) : calculateBrewingChain(chain, results);
-        if (result) entries.push({ action, chain, result });
-        if (chain.length >= 3) return;
-        const upgradeItemHrid = chain[0].upgradeItemHrid;
-        if (!upgradeItemHrid) return;
-        for (const producer of producers.get(upgradeItemHrid) || []) {
-          // 防止循环升级把同一工序重复连接。
-          if (chain.some(step => step.hrid === producer.hrid)) continue;
-          addChain([producer, ...chain]);
+      for (const action of actions) {
+        const single = getStepResult(action);
+        entries.push({ action, chain: [action], result: single });
+        const chain = [action];
+        while (chain.length < 3) {
+          const producer = byItem.get(chain[0].upgradeItemHrid);
+          if (!producer || chain.some(step => step.hrid === producer.hrid)) break;
+          chain.unshift(producer);
+          const steps = chain.length;
+          const plan = evaluateMultiStepPlan(action, {
+            configId: `auto-brewing:${action.hrid}:${steps}`,
+            configuredSteps: steps,
+            effectiveMaxSteps: steps,
+            maxPossibleSteps: getMaxStepsForAction(action.hrid, 'upgrade_only'),
+            scope: 'upgrade_only',
+            buySet: new Set(),
+            buyMode: globals.profitSettings.materialPriceMode || 'bid',
+            sellMode: globals.profitSettings.productPriceMode || 'ask',
+            prodByItem: byItem,
+            getStepResult,
+            singleStepRes: single
+          }, marketJson);
+          if (!plan || plan.actualStepCount !== steps) continue;
+          // Native plans are per final item. Keep the familiar tooltip unit of
+          // one final-stage action, including its expected Gourmet output.
+          const unitsPerCycle = single.primaryOutputCountPerAction;
+          if (!(unitsPerCycle > 0)) continue;
+          const actionPerHour = plan.unitsPerHour / unitsPerCycle;
+          const scaleItems = items => items.map(item => ({ ...item, count: item.count * unitsPerCycle }));
+          const baseExpPerCycle = plan.steps.reduce((sum, step) =>
+            sum + getStepResult(globals.initClientData_actionDetailMap[step.actionHrid]).baseExpPerAction * step.actionsPerUnit * unitsPerCycle, 0);
+          const result = {
+            ...single,
+            ...plan,
+            isMultiStep: false,
+            isAutomaticBrewing: true,
+            stepCount: steps,
+            actionNames: chain.map(step => getActionName(step.hrid)).join(' → '),
+            actionPerHour,
+            expPerAction: plan.expPerHour / actionPerHour,
+            baseExpPerAction: baseExpPerCycle,
+            inputItems: scaleItems(plan.inputItems),
+            outputItems: scaleItems(plan.outputItems)
+          };
+          entries.push({ action, chain: [...chain], result });
         }
       }
-      for (const action of actions) addChain([action]);
       return entries;
     }
 
-    function calculateBrewingChain(chain, results) {
-      const finalAction = chain[chain.length - 1];
-      const finalResult = results.get(finalAction.hrid);
-      const materials = new Map();
-      const drinks = new Map();
-      const outputs = new Map();
-      const chainSteps = [];
-      let totalHours = 0;
-      let totalExp = 0;
-      let materialCost = 0;
-      let drinkCost = 0;
-      const buyMode = globals.profitSettings.materialPriceMode || 'bid';
-      const sellMode = globals.profitSettings.productPriceMode || 'ask';
+    const SUPPORTED_PRODUCTION_TYPES = new Set(['/action_types/cheesesmithing', '/action_types/crafting', '/action_types/tailoring', '/action_types/cooking', '/action_types/brewing']);
+    let _cachedActionMapRef = null;
+    let _productionByItemMap = null;
 
-      function addItem(map, item, multiplier) {
-        const count = item.count * multiplier;
-        if (!(count > 0)) return;
-        const key = item.itemHrid;
-        if (!key) throw new Error('Brewing chain item HRID unavailable');
-        const existing = map.get(key);
-        if (existing) existing.count += count;
-        else map.set(key, { ...item, count });
+    /**
+     * 构建 产出物品 HRID -> 唯一生产动作 的 O(1) 映射表（随 actionDetailMap 引用自动失效）
+     */
+    function getProductionActionByItemMap() {
+      const actionMap = globals.initClientData_actionDetailMap;
+      if (!actionMap || typeof actionMap !== 'object') return new Map();
+      if (_cachedActionMapRef === actionMap && _productionByItemMap) {
+        return _productionByItemMap;
       }
-
-      // 以末步一次动作为一轮，倒推上游动作次数；中间产物全部自用。
-      for (let index = chain.length - 1; index >= 0; index--) {
-        const action = chain[index];
-        const result = results.get(action.hrid);
-        if (!(result.actionPerHour > 0) || !Number.isFinite(result.actionPerHour)) return null;
-        let actionsPerCycle = 1;
-        let intermediateHrid = null;
-        if (index < chain.length - 1) {
-          intermediateHrid = chain[index + 1].upgradeItemHrid;
-          if (!intermediateHrid || action.outputItems[0].itemHrid !== intermediateHrid) return null;
-          const required = materials.get(intermediateHrid);
-          const produced = result.outputItems[0];
-          // “升级自”每个动作消耗一个，仅自制这部分；同名普通配料仍按购入计价。
-          const requiredCount = chainSteps[0].actionsPerCycle;
-          if (!(required?.count >= requiredCount) || !(produced?.count > 0) || produced.itemHrid !== intermediateHrid) return null;
-          actionsPerCycle = requiredCount / produced.count;
-          required.count -= requiredCount;
-          if (!(required.count > 0)) materials.delete(intermediateHrid);
-        }
-        const hours = actionsPerCycle / result.actionPerHour;
-        totalHours += hours;
-        totalExp += result.expPerAction * actionsPerCycle;
-        chainSteps.unshift({
-          actionHrid: action.hrid,
-          actionNames: result.actionNames,
-          actionsPerCycle,
-          hoursPerCycle: hours,
-          actionPerHour: result.actionPerHour,
-          totalEffBuff: result.totalEffBuff,
-          isInTaskList: result.isInTaskList,
-          taskSpeedPercent: result.taskSpeedPercent
-        });
-        for (const item of result.materialInputItems) addItem(materials, item, actionsPerCycle);
-        for (const item of result.consumedDrinkItems) addItem(drinks, item, actionsPerCycle);
-        for (let outputIndex = 0; outputIndex < result.outputItems.length; outputIndex++) {
-          // 只扣除配方主产物；相同物品的额外掉落仍单独计入收入。
-          if (intermediateHrid && outputIndex === 0) continue;
-          addItem(outputs, result.outputItems[outputIndex], actionsPerCycle);
+      const map = new Map();
+      for (const action of Object.values(actionMap)) {
+        if (!action || !action.hrid) continue;
+        const isProd = action.function === '/action_functions/production' || SUPPORTED_PRODUCTION_TYPES.has(action.type) && Array.isArray(action.inputItems) && action.inputItems.length > 0;
+        if (!isProd || !SUPPORTED_PRODUCTION_TYPES.has(action.type)) continue;
+        const primaryOut = action.outputItems?.[0]?.itemHrid;
+        if (primaryOut && !map.has(primaryOut)) {
+          map.set(primaryOut, action);
         }
       }
-      if (!(totalHours > 0) || !Number.isFinite(totalHours)) return null;
-      const actionPerHour = 1 / totalHours; // 此处表示完整流程的轮数/小时。
-      const materialInputItems = [...materials.values()];
-      const consumedDrinkItems = [...drinks.values()];
-      const inputItems = [...materialInputItems, ...consumedDrinkItems];
-      const outputItems = [...outputs.values()];
-      for (const item of materialInputItems) materialCost += (item[buyMode] || 0) * item.count;
-      for (const item of consumedDrinkItems) drinkCost += (item[buyMode] || 0) * item.count;
-      const expendPerHour = (materialCost + drinkCost) * actionPerHour;
-      const outputPerHour = { ask: 0, bid: 0 };
-      for (const item of inputItems) item.countPerHour = item.count * actionPerHour;
-      for (const item of outputItems) {
-        item.countPerHour = item.count * actionPerHour;
-        const taxRate = item.itemHrid === '/items/coin' ? 1 : 0.96;
-        outputPerHour.ask += (item.ask || 0) * item.countPerHour * taxRate;
-        outputPerHour.bid += (item.bid || 0) * item.countPerHour * taxRate;
+      _productionByItemMap = map;
+      _cachedActionMapRef = actionMap;
+      return map;
+    }
+    function getSkillKeyFromActionType(actionTypeOrSkillHrid) {
+      if (!actionTypeOrSkillHrid) return '';
+      return String(actionTypeOrSkillHrid).replace('/action_types/', '').replace('/skills/', '').replace('/actions/', '').split('/')[0];
+    }
+
+    /**
+     * 获取动作在指定展开范围下的所有可制造直接子项（去重，保留关系标记）
+     */
+    function getCraftableDirectChildren(action, scope, prodByItem) {
+      const children = [];
+      const seen = new Map();
+      if (action.upgradeItemHrid && prodByItem.has(action.upgradeItemHrid)) {
+        const entry = {
+          itemHrid: action.upgradeItemHrid,
+          action: prodByItem.get(action.upgradeItemHrid),
+          relation: 'upgrade'
+        };
+        seen.set(action.upgradeItemHrid, entry);
+        children.push(entry);
       }
-      const finalOutputCount = finalResult.outputItems[0]?.count || 1;
-      const profitPerHour = outputPerHour[sellMode] - expendPerHour;
+      if (scope === 'with_materials' && Array.isArray(action.inputItems)) {
+        for (const inp of action.inputItems) {
+          if (!inp?.itemHrid || !prodByItem.has(inp.itemHrid)) continue;
+          if (seen.has(inp.itemHrid)) {
+            seen.get(inp.itemHrid).relation = 'upgrade+input';
+          } else {
+            const entry = {
+              itemHrid: inp.itemHrid,
+              action: prodByItem.get(inp.itemHrid),
+              relation: 'input'
+            };
+            seen.set(inp.itemHrid, entry);
+            children.push(entry);
+          }
+        }
+      }
+      return children;
+    }
+
+    /**
+     * 计算某生产动作在指定范围下的最大可展开层数（深度 1 = 仅最终动作本身）
+     */
+    function getMaxStepsForAction(actionHrid, scope = 'upgrade_only') {
+      const action = globals.initClientData_actionDetailMap?.[actionHrid];
+      if (!action) return 1;
+      const prodByItem = getProductionActionByItemMap();
+      const targetItemHrid = action.outputItems?.[0]?.itemHrid;
+      const dfs = (act, visited) => {
+        const children = getCraftableDirectChildren(act, scope, prodByItem);
+        let maxChildDepth = 0;
+        for (const child of children) {
+          if (visited.has(child.itemHrid)) continue;
+          const nextVisited = new Set(visited);
+          nextVisited.add(child.itemHrid);
+          const d = dfs(child.action, nextVisited);
+          if (d > maxChildDepth) maxChildDepth = d;
+        }
+        return 1 + maxChildDepth;
+      };
+      const initialVisited = new Set();
+      if (targetItemHrid) initialVisited.add(targetItemHrid);
+      return dfs(action, initialVisited);
+    }
+
+    /**
+     * 为指定动作智能推荐默认展开范围：
+     * - 若存在升级链（upgradeItemHrid 可制造，如工具/装备/护符/超级&究极茶咖啡）-> 默认 'upgrade_only'
+     * - 否则（如咖啡箱/奶酪装备/腰带等）-> 默认 'with_materials'
+     */
+    function getDefaultScopeForAction(actionHrid) {
+      return getMaxStepsForAction(actionHrid, 'upgrade_only') >= 2 ? 'upgrade_only' : 'with_materials';
+    }
+
+    /**
+     * 获取全部具备多步前置的生产动作列表（用于设置页自动补全搜索）
+     */
+    function getMultiStepEligibleActions() {
+      const prodByItem = getProductionActionByItemMap();
+      const eligible = [];
+      for (const action of prodByItem.values()) {
+        const maxWithMat = getMaxStepsForAction(action.hrid, 'with_materials');
+        if (maxWithMat >= 2) {
+          eligible.push(action);
+        }
+      }
+      return eligible;
+    }
+
+    /**
+     * 生成步数预览摘要（用于设置页下拉选项与已选方案卡片）
+     */
+    function getStepChainPreview(actionHrid, steps, scope = 'upgrade_only') {
+      const action = globals.initClientData_actionDetailMap?.[actionHrid];
+      if (!action) return '';
+      const prodByItem = getProductionActionByItemMap();
+      const maxSteps = getMaxStepsForAction(actionHrid, scope);
+      const effectiveSteps = !steps || steps <= 0 ? maxSteps : Math.min(maxSteps, Math.max(1, steps));
+      const rootOutHrid = action.outputItems?.[0]?.itemHrid;
+      const rootName = rootOutHrid ? getItemName(rootOutHrid) : getActionName(actionHrid);
+      if (effectiveSteps <= 1) {
+        return t(`仅单步 (${rootName})`, `Single step (${rootName})`);
+      }
+
+      // 仅升级链：清晰展示线性升级起点与终点
+      if (scope === 'upgrade_only') {
+        const chainNames = [rootName];
+        let curAction = action;
+        const visited = new Set(rootOutHrid ? [rootOutHrid] : []);
+        let buyStartName = null;
+        for (let depth = 1; depth < effectiveSteps; depth++) {
+          const upHrid = curAction.upgradeItemHrid;
+          if (!upHrid || !prodByItem.has(upHrid) || visited.has(upHrid)) break;
+          visited.add(upHrid);
+          chainNames.push(getItemName(upHrid));
+          curAction = prodByItem.get(upHrid);
+        }
+
+        // 检查链路最上游是否还有未展开的升级底材需要从市场买
+        if (curAction.upgradeItemHrid && prodByItem.has(curAction.upgradeItemHrid)) {
+          buyStartName = getItemName(curAction.upgradeItemHrid);
+        }
+        const ordered = chainNames.reverse();
+        const chainSummary = ordered.length <= 3 ? ordered.join(' → ') : `${ordered[0]} → … → ${ordered[ordered.length - 1]}`;
+        if (buyStartName) {
+          return `${t('买', 'Buy')} ${buyStartName} → ${chainSummary}`;
+        }
+        return `${t('从底材', 'From base')}: ${chainSummary}`;
+      }
+
+      // 含材料展开：找出在第 effectiveSteps 层截断处需要市场购买的中间品
+      const cutoffBuyItems = new Set();
+      const visited = new Set(rootOutHrid ? [rootOutHrid] : []);
+      const walk = (act, depth) => {
+        const children = getCraftableDirectChildren(act, 'with_materials', prodByItem);
+        for (const child of children) {
+          if (visited.has(child.itemHrid)) continue;
+          if (depth >= effectiveSteps) {
+            cutoffBuyItems.add(child.itemHrid);
+          } else {
+            const nextVisited = new Set(visited);
+            nextVisited.add(child.itemHrid);
+            walk(child.action, depth + 1);
+          }
+        }
+      };
+      walk(action, 1);
+      if (cutoffBuyItems.size === 0) {
+        return t(`从底层原料全链路 → ${rootName}`, `Full chain from raw → ${rootName}`);
+      }
+      const buyNames = [...cutoffBuyItems].map(h => getItemName(h));
+      const headName = buyNames[0];
+      const buyDesc = buyNames.length > 1 ? t(`买 ${headName} 等${buyNames.length}种`, `Buy ${headName} +${buyNames.length - 1}`) : `${t('买', 'Buy')} ${headName}`;
+      return `${buyDesc} → … → ${rootName}`;
+    }
+
+    /**
+     * 构建当前 steps 与 scope 覆盖的依赖树（供设置页节点微调复选框渲染）
+     */
+    function buildMultiStepRecipeTree(actionHrid, options = {}) {
+      const action = globals.initClientData_actionDetailMap?.[actionHrid];
+      const scope = options.scope === 'with_materials' ? 'with_materials' : 'upgrade_only';
+      const maxSteps = getMaxStepsForAction(actionHrid, scope);
+      const rawSteps = options.steps;
+      const effectiveSteps = rawSteps === 0 || rawSteps === 'all' ? maxSteps : Math.min(maxSteps, Math.max(1, parseInt(rawSteps, 10) || 2));
+      const buySet = new Set(Array.isArray(options.buyFromMarket) ? options.buyFromMarket : []);
+      if (!action) {
+        return {
+          rootActionHrid: actionHrid,
+          rootItemHrid: '',
+          maxSteps: 1,
+          effectiveSteps: 1,
+          scope,
+          children: []
+        };
+      }
+      const prodByItem = getProductionActionByItemMap();
+      const rootItemHrid = action.outputItems?.[0]?.itemHrid || '';
+      const buildChildren = (parentAction, currentDepth, visited, ancestorBlocked) => {
+        if (currentDepth >= effectiveSteps) return [];
+        const direct = getCraftableDirectChildren(parentAction, scope, prodByItem);
+        const nodes = [];
+        for (const child of direct) {
+          if (visited.has(child.itemHrid)) continue;
+          const nextVisited = new Set(visited);
+          nextVisited.add(child.itemHrid);
+          const isBuyFromMarket = buySet.has(child.itemHrid);
+          const isBlockedByAncestor = ancestorBlocked;
+          const childSkillKey = getSkillKeyFromActionType(child.action.type);
+          nodes.push({
+            itemHrid: child.itemHrid,
+            actionHrid: child.action.hrid,
+            name: getItemName(child.itemHrid),
+            skillKey: childSkillKey,
+            skillName: getActionTypeDisplayName(childSkillKey),
+            depth: currentDepth + 1,
+            relation: child.relation,
+            isBuyFromMarket,
+            isBlockedByAncestor,
+            children: buildChildren(child.action, currentDepth + 1, nextVisited, ancestorBlocked || isBuyFromMarket)
+          });
+        }
+        return nodes;
+      };
+      const visited = new Set(rootItemHrid ? [rootItemHrid] : []);
       return {
-        ...finalResult,
-        actionNames: chainSteps.map(step => step.actionNames).join(' → '),
-        chainSteps,
-        stepCount: chain.length,
-        scrollSimulationMissing: [...new Set(chain.flatMap(step => results.get(step.hrid).scrollSimulationMissing || []))],
+        rootActionHrid: actionHrid,
+        rootItemHrid,
+        maxSteps,
+        effectiveSteps,
+        scope,
+        children: buildChildren(action, 1, visited, false)
+      };
+    }
+    function computeStepSideRevenuePerAction(stepRes, act, sellMode, marketJson) {
+      let taxed = 0;
+      let nonTax = 0;
+      if (Array.isArray(stepRes.sideOutputItems)) {
+        for (const side of stepRes.sideOutputItems) {
+          const qty = side?.count || 0;
+          if (!(qty > 0)) continue;
+          const isNonTax = side.isNonTax === true || side.itemHrid === '/items/coin';
+          if (isNonTax) nonTax += (side[sellMode] || side.ask || 1) * qty;else taxed += (side[sellMode] || 0) * qty;
+        }
+      }
+      if (Array.isArray(act.outputItems) && act.outputItems.length > 1) {
+        const qtyBuf = stepRes.productionQuantityBuf || 1;
+        for (let i = 1; i < act.outputItems.length; i++) {
+          const extraOut = act.outputItems[i];
+          if (!extraOut?.itemHrid) continue;
+          const val = getItemValuation(extraOut.itemHrid, marketJson) || {
+            ask: 0,
+            bid: 0
+          };
+          const qty = (extraOut.count || 1) * qtyBuf;
+          if (extraOut.itemHrid === '/items/coin') nonTax += (val[sellMode] || 1) * qty;else taxed += (val[sellMode] || 0) * qty;
+        }
+      }
+      return taxed * 0.96 + nonTax;
+    }
+    function canBuyIntermediateFromMarket(itemHrid, buyMode, marketJson) {
+      if (!itemHrid) return false;
+      const detail = globals.initClientData_itemDetailMap?.[itemHrid];
+      if (detail && detail.isTradable === false) return false;
+      const val = getItemValuation(itemHrid, marketJson);
+      return Boolean(val && (val[buyMode] || 0) > 0);
+    }
+
+    /**
+     * 内部评估核心：给定固定的 buySet 与 effectiveMaxSteps，计算稳态多步收益
+     */
+    function evaluateMultiStepPlan(rootAction, opts, marketJson) {
+      const {
+        configId,
+        configuredSteps,
+        effectiveMaxSteps,
+        maxPossibleSteps,
+        scope,
+        buySet,
+        buyMode,
+        sellMode,
+        prodByItem,
+        getStepResult,
+        singleStepRes
+      } = opts;
+      const targetItemHrid = rootAction.outputItems?.[0]?.itemHrid;
+      if (!targetItemHrid) return null;
+
+      // 汇总容器（均以“生产 1 个最终目标成品”为单位）
+      const stepsMap = new Map(); // actionHrid -> step aggregate
+      const rawMaterialsMap = new Map(); // itemHrid -> raw market input aggregate
+      const drinksMap = new Map(); // itemHrid -> drink aggregate
+      const sideOutputsMap = new Map(); // key -> side output aggregate (rare/essence/prosperity)
+      const expBySkillMap = new Map(); // skillHrid -> exp aggregate
+
+      let totalTimeHoursPerUnit = 0;
+      let rawMaterialCostPerUnit = {
+        ask: 0,
+        bid: 0
+      };
+      let drinkCostPerUnit = {
+        ask: 0,
+        bid: 0
+      };
+      let sideTaxedOutputPerUnit = {
+        ask: 0,
+        bid: 0
+      };
+      let sideNonTaxOutputPerUnit = {
+        ask: 0,
+        bid: 0
+      };
+      let totalExpPerUnit = 0;
+      let totalBaseExpPerUnit = 0;
+      const addExternalRaw = (itemHrid, qty) => {
+        if (!itemHrid || !(qty > 0)) return;
+        const val = getItemValuation(itemHrid, marketJson) || {
+          ask: 0,
+          bid: 0,
+          medianAsk: 0,
+          medianBid: 0
+        };
+        rawMaterialCostPerUnit.ask += (val.ask || 0) * qty;
+        rawMaterialCostPerUnit.bid += (val.bid || 0) * qty;
+        let entry = rawMaterialsMap.get(itemHrid);
+        if (!entry) {
+          entry = {
+            itemHrid,
+            name: getItemName(itemHrid),
+            ask: val.ask || 0,
+            bid: val.bid || 0,
+            medianAsk: val.medianAsk ?? 0,
+            medianBid: val.medianBid ?? 0,
+            count: 0,
+            isDrink: false
+          };
+          rawMaterialsMap.set(itemHrid, entry);
+        }
+        entry.count += qty;
+      };
+      const addDrink = (drinkItem, qty) => {
+        if (!drinkItem?.itemHrid || !(qty > 0)) return;
+        let entry = drinksMap.get(drinkItem.itemHrid);
+        if (!entry) {
+          entry = {
+            itemHrid: drinkItem.itemHrid,
+            name: drinkItem.name || getItemName(drinkItem.itemHrid),
+            ask: drinkItem.ask || 0,
+            bid: drinkItem.bid || 0,
+            medianAsk: drinkItem.medianAsk ?? 0,
+            medianBid: drinkItem.medianBid ?? 0,
+            count: 0,
+            isDrink: true
+          };
+          drinksMap.set(drinkItem.itemHrid, entry);
+        }
+        entry.count += qty;
+      };
+      const addSideOutput = (sideItem, qty) => {
+        if (!sideItem || !(qty > 0)) return;
+        const isNonTax = sideItem.isNonTax === true || sideItem.itemHrid === '/items/coin';
+        const key = `${sideItem.itemHrid || sideItem.name}|${isNonTax ? 'nontax' : 'tax'}`;
+        if (isNonTax) {
+          sideNonTaxOutputPerUnit.ask += (sideItem.ask || 1) * qty;
+          sideNonTaxOutputPerUnit.bid += (sideItem.bid || 1) * qty;
+        } else {
+          sideTaxedOutputPerUnit.ask += (sideItem.ask || 0) * qty;
+          sideTaxedOutputPerUnit.bid += (sideItem.bid || 0) * qty;
+        }
+        let entry = sideOutputsMap.get(key);
+        if (!entry) {
+          entry = {
+            itemHrid: sideItem.itemHrid,
+            name: sideItem.name || getItemName(sideItem.itemHrid),
+            ask: sideItem.ask || 0,
+            bid: sideItem.bid || 0,
+            medianAsk: sideItem.medianAsk ?? 0,
+            medianBid: sideItem.medianBid ?? 0,
+            count: 0,
+            isNonTax
+          };
+          sideOutputsMap.set(key, entry);
+        }
+        entry.count += qty;
+      };
+      const expandAction = (act, requiredOutputUnits, depth, visited) => {
+        if (!(requiredOutputUnits > 0)) return;
+        const stepRes = getStepResult(act);
+        const primaryOutPerAct = stepRes.primaryOutputCountPerAction || act.outputItems?.[0]?.count || 1;
+        const actionsNeeded = requiredOutputUnits / (primaryOutPerAct || 1);
+        const stepActionPerHour = stepRes.actionPerHour || 0;
+        const timeHours = stepActionPerHour > 0 ? actionsNeeded / stepActionPerHour : 0;
+        totalTimeHoursPerUnit += timeHours;
+
+        // 累加本步茶水成本与消耗量
+        const stepDrinkCostAsk = (stepRes.drinksConsumedHourAskPrice?.ask || 0) * timeHours;
+        const stepDrinkCostBid = (stepRes.drinksConsumedHourAskPrice?.bid || 0) * timeHours;
+        drinkCostPerUnit.ask += stepDrinkCostAsk;
+        drinkCostPerUnit.bid += stepDrinkCostBid;
+        if (Array.isArray(stepRes.drinkItems)) {
+          for (const d of stepRes.drinkItems) {
+            addDrink(d, (d.countPerHour || 0) * timeHours);
+          }
+        }
+
+        // 累加本步副产物（精华、稀有、招财金币）及可能存在的额外主产物
+        if (Array.isArray(stepRes.sideOutputItems)) {
+          for (const side of stepRes.sideOutputItems) {
+            addSideOutput(side, (side.count || 0) * actionsNeeded);
+          }
+        }
+        if (Array.isArray(act.outputItems) && act.outputItems.length > 1) {
+          const qtyBuf = stepRes.productionQuantityBuf || 1;
+          for (let i = 1; i < act.outputItems.length; i++) {
+            const extraOut = act.outputItems[i];
+            if (!extraOut?.itemHrid) continue;
+            const val = getItemValuation(extraOut.itemHrid, marketJson) || {
+              ask: 0,
+              bid: 0,
+              medianAsk: 0,
+              medianBid: 0
+            };
+            addSideOutput({
+              itemHrid: extraOut.itemHrid,
+              name: getItemName(extraOut.itemHrid),
+              ...val,
+              isNonTax: extraOut.itemHrid === '/items/coin'
+            }, (extraOut.count || 1) * qtyBuf * actionsNeeded);
+          }
+        }
+
+        // 累加本步经验（按技能分类）
+        const stepExp = (stepRes.expPerAction || 0) * actionsNeeded;
+        const stepBaseExp = (stepRes.baseExpPerAction ?? stepRes.expPerAction ?? 0) * actionsNeeded;
+        totalExpPerUnit += stepExp;
+        totalBaseExpPerUnit += stepBaseExp;
+        const skillHrid = act.experienceGain?.skillHrid || act.levelRequirement?.skillHrid || '';
+        const skillKey = getSkillKeyFromActionType(act.type || skillHrid);
+        const skillName = getActionTypeDisplayName(skillKey);
+        if (skillHrid) {
+          let expEntry = expBySkillMap.get(skillHrid);
+          if (!expEntry) {
+            expEntry = {
+              skillHrid,
+              skillKey,
+              skillName,
+              expPerUnit: 0,
+              baseExpPerUnit: 0
+            };
+            expBySkillMap.set(skillHrid, expEntry);
+          }
+          expEntry.expPerUnit += stepExp;
+          expEntry.baseExpPerUnit += stepBaseExp;
+        }
+
+        // 记录步骤聚合信息（同一动作在 DAG 中可能被多条分支共用，累加次数与耗时，保留最大深度便于拓扑排序）
+        let stepEntry = stepsMap.get(act.hrid);
+        if (!stepEntry) {
+          stepEntry = {
+            actionHrid: act.hrid,
+            itemHrid: act.outputItems?.[0]?.itemHrid || '',
+            name: getActionName(act.hrid),
+            skillHrid: act.levelRequirement?.skillHrid || skillHrid,
+            requiredLevel: act.levelRequirement?.level || 1,
+            skillKey,
+            skillName,
+            depth,
+            actionsPerUnit: 0,
+            timeHoursPerUnit: 0,
+            actionPerHour: stepActionPerHour,
+            singleStepProfitPerDay: stepRes.profitPerDay || 0,
+            hasLoadout: Boolean(globals.profitSettings?.actionTypeLoadoutMap?.[act.type]),
+            isInTaskList: stepRes.isInTaskList,
+            taskSpeedPercent: stepRes.taskSpeedPercent
+          };
+          stepsMap.set(act.hrid, stepEntry);
+        }
+        stepEntry.actionsPerUnit += actionsNeeded;
+        stepEntry.timeHoursPerUnit += timeHours;
+        if (depth > stepEntry.depth) stepEntry.depth = depth;
+
+        // 递归处理依赖输入：
+        // 1. upgradeItemHrid（固定 1 个，不受工匠茶影响）
+        if (act.upgradeItemHrid) {
+          const upHrid = act.upgradeItemHrid;
+          const upQty = 1 * actionsNeeded;
+          const canExpandUpgrade = depth < effectiveMaxSteps && prodByItem.has(upHrid) && !buySet.has(upHrid) && !visited.has(upHrid);
+          if (canExpandUpgrade) {
+            const nextVisited = new Set(visited);
+            nextVisited.add(upHrid);
+            expandAction(prodByItem.get(upHrid), upQty, depth + 1, nextVisited);
+          } else {
+            addExternalRaw(upHrid, upQty);
+          }
+        }
+
+        // 2. inputItems（受工匠茶 artisan 节约影响）
+        const artisanFactor = Math.max(0, 1 - (stepRes.artisanRate || 0) / 100);
+        if (Array.isArray(act.inputItems)) {
+          for (const inp of act.inputItems) {
+            if (!inp?.itemHrid) continue;
+            const inpQty = (inp.count || 0) * artisanFactor * actionsNeeded;
+            if (!(inpQty > 0)) continue;
+            const canExpandInput = scope === 'with_materials' && depth < effectiveMaxSteps && prodByItem.has(inp.itemHrid) && !buySet.has(inp.itemHrid) && !visited.has(inp.itemHrid);
+            if (canExpandInput) {
+              const nextVisited = new Set(visited);
+              nextVisited.add(inp.itemHrid);
+              expandAction(prodByItem.get(inp.itemHrid), inpQty, depth + 1, nextVisited);
+            } else {
+              addExternalRaw(inp.itemHrid, inpQty);
+            }
+          }
+        }
+      };
+      const initialVisited = new Set([targetItemHrid]);
+      expandAction(rootAction, 1, 1, initialVisited);
+      if (!(totalTimeHoursPerUnit > 0)) return null;
+      const unitsPerHour = 1 / totalTimeHoursPerUnit;
+      const targetVal = getItemValuation(targetItemHrid, marketJson) || {
+        ask: 0,
+        bid: 0,
+        medianAsk: 0,
+        medianBid: 0
+      };
+      const isTargetCoin = targetItemHrid === '/items/coin';
+      const targetTaxedAsk = isTargetCoin ? 0 : targetVal.ask || 0;
+      const targetTaxedBid = isTargetCoin ? 0 : targetVal.bid || 0;
+      const targetNonTaxAsk = isTargetCoin ? targetVal.ask || 1 : 0;
+      const targetNonTaxBid = isTargetCoin ? targetVal.bid || 1 : 0;
+      const materialCostPerItem = rawMaterialCostPerUnit[buyMode];
+      const drinkCostPerItem = drinkCostPerUnit[buyMode];
+      const costPerItem = materialCostPerItem + drinkCostPerItem;
+      const expendPerHour = costPerItem * unitsPerHour;
+      const outputPerHour = {
+        ask: ((targetTaxedAsk + sideTaxedOutputPerUnit.ask) * 0.96 + targetNonTaxAsk + sideNonTaxOutputPerUnit.ask) * unitsPerHour,
+        bid: ((targetTaxedBid + sideTaxedOutputPerUnit.bid) * 0.96 + targetNonTaxBid + sideNonTaxOutputPerUnit.bid) * unitsPerHour
+      };
+      const incomePerHour = outputPerHour[sellMode];
+      const profitPerHour = incomePerHour - expendPerHour;
+      const profitPerDay = profitPerHour * 24;
+      const ProfitMargin = 100 * profitPerHour / (expendPerHour || 1);
+      const expPerHour = totalExpPerUnit * unitsPerHour;
+      const expBySkill = [...expBySkillMap.values()].map(s => ({
+        ...s,
+        expPerHour: s.expPerUnit * unitsPerHour,
+        baseExpPerHour: s.baseExpPerUnit * unitsPerHour
+      })).sort((a, b) => b.expPerHour - a.expPerHour);
+      const steps = [...stepsMap.values()].sort((a, b) => b.depth - a.depth || b.timeHoursPerUnit - a.timeHoursPerUnit).map(s => ({
+        ...s,
+        actionsPerHour: s.actionsPerUnit * unitsPerHour,
+        timeSharePercent: s.timeHoursPerUnit / totalTimeHoursPerUnit * 100
+      }));
+      const inputItems = [...[...rawMaterialsMap.values()].map(item => ({
+        ...item,
+        countPerHour: item.count * unitsPerHour
+      })), ...[...drinksMap.values()].map(item => ({
+        ...item,
+        countPerHour: item.count * unitsPerHour
+      }))];
+      const outputItems = [{
+        itemHrid: targetItemHrid,
+        name: getItemName(targetItemHrid),
+        ask: targetVal.ask || 0,
+        bid: targetVal.bid || 0,
+        medianAsk: targetVal.medianAsk ?? 0,
+        medianBid: targetVal.medianBid ?? 0,
+        count: 1,
+        countPerHour: unitsPerHour,
+        isPrimaryTarget: true
+      }, ...[...sideOutputsMap.values()].map(item => ({
+        ...item,
+        countPerHour: item.count * unitsPerHour
+      }))];
+      const skillLevelMap = new Map();
+      for (const s of globals.initCharacterData_characterSkills || []) {
+        if (s?.skillHrid) skillLevelMap.set(s.skillHrid, s.level || 0);
+      }
+      const allLevelsMet = steps.every(s => !s.skillHrid || (skillLevelMap.get(s.skillHrid) || 0) >= (s.requiredLevel || 1));
+      const singleStepProfitPerHour = singleStepRes?.profitPerHour || 0;
+      const singleStepProfitPerDay = singleStepRes?.profitPerDay || 0;
+      const profitDiffPerDay = profitPerDay - singleStepProfitPerDay;
+      const singleStepCostPerItem = singleStepRes?.costPerItem || 0;
+      return {
+        isMultiStep: true,
+        configId,
+        actionHrid: rootAction.hrid,
+        targetItemHrid,
+        actionNames: getActionName(rootAction.hrid),
+        targetItemName: getItemName(targetItemHrid),
+        skillHrid: rootAction.levelRequirement?.skillHrid,
+        allLevelsMet,
+        configuredSteps,
+        effectiveSteps: effectiveMaxSteps,
+        maxPossibleSteps,
+        actualStepCount: steps.length,
+        isInTaskList: steps.some(step => step.isInTaskList),
+        scrollSimulationMissing: [...new Set(steps.flatMap(step => getStepResult(globals.initClientData_actionDetailMap[step.actionHrid]).scrollSimulationMissing || []))],
+        scope,
+        buyFromMarket: [...buySet],
+        chainPreview: getStepChainPreview(rootAction.hrid, configuredSteps, scope),
+        steps,
         inputItems,
-        materialInputItems,
-        consumedDrinkItems,
         outputItems,
-        actionPerHour,
+        unitsPerHour,
+        totalTimeSecPerUnit: totalTimeHoursPerUnit * 3600,
+        actionPerHour: unitsPerHour,
         expendPerHour,
         outputPerHour,
+        incomePerHour,
+        sellMode,
+        buyMode,
         profitPerHour,
-        profitPerDay: profitPerHour * 24,
-        ProfitMargin: 100 * profitPerHour / (expendPerHour || 1),
-        expPerAction: totalExp,
-        expPerHour: totalExp * actionPerHour,
-        materialCostPerItem: materialCost / finalOutputCount,
-        drinkCostPerItem: drinkCost / finalOutputCount,
-        costPerItem: (materialCost + drinkCost) / finalOutputCount,
-        isInTaskList: chainSteps.some(step => step.isInTaskList)
+        profitPerDay,
+        ProfitMargin,
+        singleStepProfitPerHour,
+        singleStepProfitPerDay,
+        profitDiffPerDay,
+        singleStepCostPerItem,
+        costDiffPerItem: costPerItem - singleStepCostPerItem,
+        expPerHour,
+        expPerAction: Math.round(totalExpPerUnit * 10) / 10,
+        baseExpPerAction: Math.round(totalBaseExpPerUnit * 10) / 10,
+        expBySkill,
+        costPerItem,
+        materialCostPerItem,
+        drinkCostPerItem,
+        autoOptimize: false
+      };
+    }
+
+    /**
+     * 稳态多步生产收益核心计算（支持 autoOptimize 自动全局寻优推荐）
+     * @param {object} config { id, actionHrid, steps, scope, buyFromMarket, autoOptimize }
+     * @param {object} marketJson 市场行情对象
+     */
+    function calculateMultiStepProfit(config, marketJson) {
+      if (!config?.actionHrid || !marketJson?.market) return null;
+      const actionMap = globals.initClientData_actionDetailMap;
+      const rootAction = actionMap?.[config.actionHrid];
+      if (!rootAction) return null;
+      const targetItemHrid = rootAction.outputItems?.[0]?.itemHrid;
+      if (!targetItemHrid) return null;
+      const buyMode = globals.profitSettings?.materialPriceMode || 'bid';
+      const sellMode = globals.profitSettings?.productPriceMode || 'ask';
+      const scope = config.scope === 'with_materials' ? 'with_materials' : 'upgrade_only';
+      const maxPossibleSteps = getMaxStepsForAction(rootAction.hrid, scope);
+      const configuredSteps = config.steps === 0 || config.steps === 'all' ? 0 : Math.max(1, parseInt(config.steps, 10) || 2);
+      const effectiveMaxSteps = configuredSteps === 0 ? maxPossibleSteps : Math.min(maxPossibleSteps, configuredSteps);
+      const prodByItem = getProductionActionByItemMap();
+      const configId = config.id || `${rootAction.hrid}::${scope}::${configuredSteps}`;
+      const stepCalcCache = new Map();
+      const getStepResult = act => {
+        let res = stepCalcCache.get(act.hrid);
+        if (!res) {
+          res = ProfitCaculation(act, marketJson, true);
+          stepCalcCache.set(act.hrid, res);
+        }
+        return res;
+      };
+      const singleStepRes = getStepResult(rootAction);
+      const baseOpts = {
+        configId,
+        configuredSteps,
+        effectiveMaxSteps,
+        maxPossibleSteps,
+        scope,
+        buyMode,
+        sellMode,
+        prodByItem,
+        getStepResult,
+        singleStepRes
+      };
+
+      // 手动模式：严格按用户设置的 steps / scope / buyFromMarket 计算
+      if (!config.autoOptimize) {
+        const buySet = new Set(Array.isArray(config.buyFromMarket) ? config.buyFromMarket : []);
+        return evaluateMultiStepPlan(rootAction, {
+          ...baseOpts,
+          buySet
+        }, marketJson);
+      }
+
+      // --- 自动最优推荐模式（Dinkelbach 分数规划 + 树 DP + DAG 1-flip 坐标上升精修） ---
+      const fullCraftPlan = evaluateMultiStepPlan(rootAction, {
+        ...baseOpts,
+        buySet: new Set()
+      }, marketJson);
+      if (!fullCraftPlan) return null;
+      const singleStepPlan = evaluateMultiStepPlan(rootAction, {
+        ...baseOpts,
+        effectiveMaxSteps: 1,
+        buySet: new Set()
+      }, marketJson);
+
+      // 收集当前步数与范围内所有可制造、且可在市场买到的中间品候选
+      const reachableBuyableItems = new Set();
+      const collectReachable = (act, depth, visited) => {
+        if (depth >= effectiveMaxSteps) return;
+        const children = getCraftableDirectChildren(act, scope, prodByItem);
+        for (const child of children) {
+          if (visited.has(child.itemHrid)) continue;
+          if (canBuyIntermediateFromMarket(child.itemHrid, buyMode, marketJson)) {
+            reachableBuyableItems.add(child.itemHrid);
+          }
+          const nextVisited = new Set(visited);
+          nextVisited.add(child.itemHrid);
+          collectReachable(child.action, depth + 1, nextVisited);
+        }
+      };
+      collectReachable(rootAction, 1, new Set([targetItemHrid]));
+
+      // 仅当目标所有直接前置均可市场购买时，singleStepPlan 才是合法候选（不可交易中间品必须自产）
+      const directChildren = getCraftableDirectChildren(rootAction, scope, prodByItem);
+      const canBuyAllDirect = directChildren.every(c => canBuyIntermediateFromMarket(c.itemHrid, buyMode, marketJson));
+      let bestPlan = fullCraftPlan;
+      if (canBuyAllDirect && singleStepPlan && singleStepPlan.profitPerHour > bestPlan.profitPerHour + 1e-6) {
+        bestPlan = singleStepPlan;
+      }
+      if (effectiveMaxSteps >= 2 && reachableBuyableItems.size > 0) {
+        // Dinkelbach 迭代：在给定时间机会成本 lambda（金币/小时）下，自底向上决策每个中间品“买”还是“自产”
+        const solveSubtreeDP = (itemHrid, depth, visited, lambda) => {
+          const buyVal = getItemValuation(itemHrid, marketJson)?.[buyMode] || 0;
+          const buyable = canBuyIntermediateFromMarket(itemHrid, buyMode, marketJson);
+          if (depth > effectiveMaxSteps || !prodByItem.has(itemHrid) || visited.has(itemHrid)) {
+            return {
+              effCost: buyVal,
+              buyNodes: new Set()
+            };
+          }
+          const act = prodByItem.get(itemHrid);
+          const stepRes = getStepResult(act);
+          const primaryOutPerAct = stepRes.primaryOutputCountPerAction || act.outputItems?.[0]?.count || 1;
+          const timePerAct = stepRes.actionPerHour > 0 ? 1 / stepRes.actionPerHour : 0;
+          const drinkPerAct = (stepRes.drinksConsumedHourAskPrice?.[buyMode] || 0) * timePerAct;
+          const sideRevPerAct = computeStepSideRevenuePerAction(stepRes, act, sellMode, marketJson);
+          const nextVisited = new Set(visited);
+          nextVisited.add(itemHrid);
+          let childrenEffCost = 0;
+          const childBuyNodes = new Set();
+          if (act.upgradeItemHrid) {
+            const sub = solveSubtreeDP(act.upgradeItemHrid, depth + 1, nextVisited, lambda);
+            childrenEffCost += sub.effCost;
+            for (const b of sub.buyNodes) childBuyNodes.add(b);
+          }
+          const artisanFactor = Math.max(0, 1 - (stepRes.artisanRate || 0) / 100);
+          if (Array.isArray(act.inputItems)) {
+            for (const inp of act.inputItems) {
+              if (!inp?.itemHrid) continue;
+              const qty = (inp.count || 0) * artisanFactor;
+              if (!(qty > 0)) continue;
+              if (scope === 'with_materials' && depth < effectiveMaxSteps && prodByItem.has(inp.itemHrid) && !nextVisited.has(inp.itemHrid)) {
+                const sub = solveSubtreeDP(inp.itemHrid, depth + 1, nextVisited, lambda);
+                childrenEffCost += qty * sub.effCost;
+                for (const b of sub.buyNodes) childBuyNodes.add(b);
+              } else {
+                const rawVal = getItemValuation(inp.itemHrid, marketJson)?.[buyMode] || 0;
+                childrenEffCost += qty * rawVal;
+              }
+            }
+          }
+          const craftEffCost = (drinkPerAct + lambda * timePerAct - sideRevPerAct + childrenEffCost) / (primaryOutPerAct || 1);
+          if (buyable && buyVal <= craftEffCost + 1e-9) {
+            return {
+              effCost: buyVal,
+              buyNodes: new Set([itemHrid])
+            };
+          }
+          return {
+            effCost: craftEffCost,
+            buyNodes: childBuyNodes
+          };
+        };
+        let lambda = bestPlan.profitPerHour;
+        const visitedSigs = new Set();
+        for (let iter = 0; iter < 15; iter++) {
+          const candidateBuySet = new Set();
+          const rootVisited = new Set([targetItemHrid]);
+          if (rootAction.upgradeItemHrid && prodByItem.has(rootAction.upgradeItemHrid)) {
+            const sub = solveSubtreeDP(rootAction.upgradeItemHrid, 2, rootVisited, lambda);
+            for (const b of sub.buyNodes) candidateBuySet.add(b);
+          }
+          if (scope === 'with_materials' && Array.isArray(rootAction.inputItems)) {
+            for (const inp of rootAction.inputItems) {
+              if (!inp?.itemHrid || !prodByItem.has(inp.itemHrid)) continue;
+              const sub = solveSubtreeDP(inp.itemHrid, 2, rootVisited, lambda);
+              for (const b of sub.buyNodes) candidateBuySet.add(b);
+            }
+          }
+          const sig = [...candidateBuySet].sort().join('|');
+          const candPlan = evaluateMultiStepPlan(rootAction, {
+            ...baseOpts,
+            buySet: candidateBuySet
+          }, marketJson);
+          if (candPlan && candPlan.profitPerHour > bestPlan.profitPerHour + 1e-6) {
+            bestPlan = candPlan;
+          }
+          if (!candPlan || visitedSigs.has(sig) || Math.abs(candPlan.profitPerHour - lambda) < 1e-5) {
+            break;
+          }
+          visitedSigs.add(sig);
+          lambda = candPlan.profitPerHour;
+        }
+
+        // DAG 精修：对共享跨深度节点的极少数场景做最多 2 轮 1-flip 局部验证，确保全局最优
+        const buyableList = [...reachableBuyableItems];
+        if (buyableList.length <= 40) {
+          let currentBuySet = new Set(bestPlan.actualStepCount === 1 ? directChildren.filter(c => canBuyIntermediateFromMarket(c.itemHrid, buyMode, marketJson)).map(c => c.itemHrid) : bestPlan.buyFromMarket);
+          for (let pass = 0; pass < 2; pass++) {
+            let improved = false;
+            for (const hrid of buyableList) {
+              const trial = new Set(currentBuySet);
+              if (trial.has(hrid)) trial.delete(hrid);else trial.add(hrid);
+              const trialPlan = evaluateMultiStepPlan(rootAction, {
+                ...baseOpts,
+                buySet: trial
+              }, marketJson);
+              if (trialPlan && trialPlan.profitPerHour > bestPlan.profitPerHour + 1e-4) {
+                bestPlan = trialPlan;
+                currentBuySet = trial;
+                improved = true;
+              }
+            }
+            if (!improved) break;
+          }
+        }
+      }
+
+      // 提炼真正生效的“建议市场购买中间品”清单（仅保留在最优方案外部原料中且属于当前范围可制造的中间品）
+      const activeBuyItems = [];
+      const seenBuy = new Set();
+      for (const inp of bestPlan.inputItems || []) {
+        if (inp.isDrink || !inp.itemHrid || seenBuy.has(inp.itemHrid)) continue;
+        if (!reachableBuyableItems.has(inp.itemHrid)) continue;
+        const prodAct = prodByItem.get(inp.itemHrid);
+        if (!prodAct) continue;
+        seenBuy.add(inp.itemHrid);
+        const subStepRes = getStepResult(prodAct);
+        activeBuyItems.push({
+          itemHrid: inp.itemHrid,
+          name: getItemName(inp.itemHrid),
+          skillName: getActionTypeDisplayName(getSkillKeyFromActionType(prodAct.type)),
+          buyPrice: inp[buyMode] || 0,
+          singleStepProfitPerDay: subStepRes?.profitPerDay || 0
+        });
+      }
+      let recommendationType = 'hybrid';
+      if (bestPlan.actualStepCount <= 1) {
+        recommendationType = 'single_step';
+      } else if (activeBuyItems.length === 0 && bestPlan.actualStepCount >= fullCraftPlan.actualStepCount) {
+        recommendationType = 'full_craft';
+      }
+      return {
+        ...bestPlan,
+        effectiveSteps: effectiveMaxSteps,
+        buyFromMarket: activeBuyItems.map(x => x.itemHrid),
+        autoOptimize: true,
+        recommendationType,
+        recommendedBuyItems: activeBuyItems,
+        fullCraftProfitPerDay: fullCraftPlan.profitPerDay,
+        fullCraftStepCount: fullCraftPlan.actualStepCount,
+        profitVsFullCraftPerDay: bestPlan.profitPerDay - fullCraftPlan.profitPerDay,
+        profitVsSingleStepPerDay: bestPlan.profitPerDay - (singleStepPlan?.profitPerDay ?? singleStepRes.profitPerDay)
       };
     }
 
@@ -4652,12 +5268,14 @@
     function GenerateDom(marketJson) {
       if (!marketJson?.market) throw new Error("Market data unavailable");
       clearProfitCalculationCache();
-      const actionTypes = Array.isArray(globals.profitSettings?.actionCategories) ? globals.profitSettings.actionCategories.filter(Boolean) : [];
-      if (actionTypes.length === 0) {
+      const rawActionTypes = Array.isArray(globals.profitSettings?.actionCategories) ? globals.profitSettings.actionCategories.filter(Boolean) : [];
+      if (rawActionTypes.length === 0) {
         actionResultStore = new Map();
         hasMissingScrollResults = false;
         return '<div class="p-3 text-center" style="color: #ffd54f; font-size: 0.9em;">📂 未开启任何动作分类，请在“收益设置”中勾选需要显示的分类</div>';
       }
+      // 将「多步生产」分组置顶，方便第一时间查看自定义链路收益
+      const actionTypes = rawActionTypes.includes('multi_step') ? ['multi_step', ...rawActionTypes.filter(cat => cat !== 'multi_step')] : rawActionTypes;
       const displayMode = globals.profitSettings?.displayMode || 'profit';
       const textColor = globals.profitSettings?.textColor || '#00ff00';
       const subCats = globals.profitSettings?.subCategories || [];
@@ -4687,6 +5305,45 @@
       beginValuationCache(marketJson);
       try {
         for (const actionType of actionTypes) {
+          if (actionType === 'multi_step') {
+            const multiStepConfigs = Array.isArray(globals.profitSettings?.multiStepItems) ? globals.profitSettings.multiStepItems : [];
+            if (multiStepConfigs.length === 0) continue;
+            const msCards = [];
+            for (const cfg of multiStepConfigs) {
+              const result = calculateMultiStepProfit(cfg, marketJson);
+              if (!result) continue;
+              const rootAction = globals.initClientData_actionDetailMap?.[result.actionHrid];
+              if (!rootAction) continue;
+              const resultKey = `multi_step|${result.configId}`;
+              nextResultStore.set(resultKey, result);
+              const safeKey = escapeHtml(resultKey);
+              const actionIconHref = getActionIconSvg(rootAction);
+              let mainDisplayText = '';
+              if (displayMode === 'exp') {
+                const exp = result.expPerHour || 0;
+                if (exp < 1000) mainDisplayText = Math.floor(exp).toString();else if (exp < 1000000) mainDisplayText = Math.floor(exp / 1000) + 'K';else if (exp < 1000000000) mainDisplayText = Math.floor(exp / 1000000) + 'M';else mainDisplayText = Math.floor(exp / 1000000000) + 'B';
+              } else {
+                mainDisplayText = formatNumber(result.profitPerDay);
+              }
+              const isAuto = result.autoOptimize === true;
+              const stepBadgeText = isAuto ? result.recommendationType === 'single_step' ? globals.isZHInGameSetting ? '优·买' : 'Opt·1S' : `${globals.isZHInGameSetting ? '优' : '★'}·${result.actualStepCount}${globals.isZHInGameSetting ? '步' : 'S'}` : `${result.actualStepCount}${globals.isZHInGameSetting ? '步' : 'S'}`;
+              const badgeBg = isAuto ? result.recommendationType === 'single_step' ? 'rgba(211, 84, 0, 0.92)' : 'rgba(27, 127, 58, 0.92)' : 'rgba(0, 123, 167, 0.9)';
+              const outlineColor = isAuto ? 'rgba(85, 239, 196, 0.7)' : 'rgba(129, 236, 236, 0.55)';
+              const stepBadgeHtml = `<div class="mwi-profit2-multistep-badge" style="position: absolute; bottom: 2px; left: 2px; padding: 0 3px; border-radius: 3px; background: ${badgeBg}; color: #e0f7fa; font-size: 9px; font-weight: bold; line-height: 13px; z-index: 3; pointer-events: none; text-shadow: none; box-shadow: 0 0 2px rgba(0,0,0,0.8);">${stepBadgeText}</div>`;
+              const actionHtml = `<div class="Item_itemContainer__x7kH1" style="position: relative;"><div><div class="Item_item__2De2O Item_clickable__3viV6 MWIProfit2-item" style="${result.allLevelsMet ? "" : "background-color: var(--color-midnight-800);"} outline: 1px solid ${outlineColor}; outline-offset: -1px;" data-mwi-profit2-key="${safeKey}"><div class="Item_iconContainer__5z7j4"><svg role="img" aria-label="${escapeHtml(result.actionNames)}" class="Icon_icon__2LtL_" width="100%" height="100%"><use data-mwi-profit2-icon="1" href="${actionIconHref}"></use></svg></div>${stepBadgeHtml}<div class="mwi-profit2-text" style="z-index: 2; position: absolute; top: 2px; left: 2px; text-align: left; color: ${textColor}; text-shadow: 1px 1px 2px black, 0 0 1em black;">${mainDisplayText}</div><div class="Item_count__1HVvv">${result.ProfitMargin.toFixed(0)}%</div></div></div></div>`;
+              msCards.push({
+                profitPerHour: result.profitPerHour,
+                expPerHour: result.expPerHour || 0,
+                actionHtml
+              });
+            }
+            if (msCards.length > 0) {
+              if (displayMode === 'exp') msCards.sort((l, r) => r.expPerHour - l.expPerHour);else msCards.sort((l, r) => r.profitPerHour - l.profitPerHour);
+              const actionTypeHtml = `<div><div class="Inventory_itemGrid__20YAH"><div class="Inventory_label__XEOAx"><span class="Inventory_categoryButton__35s1x">${ZHActionTypeNames[actionType]}</span></div>${msCards.map(v => v.actionHtml).join('')}</div></div>`;
+              actionTypesHtml.push(actionTypeHtml);
+            }
+            continue;
+          }
           let actions = [];
           let curSubSettings = null;
           const isAlchemyType = actionType.startsWith('alchemy');
@@ -4709,10 +5366,10 @@
           const alchemyMinProfitThreshold = ((curSubSettings ? curSubSettings.minProfitValue : globals.profitSettings?.alchemyMinProfitValue) ?? 10) * 1000000;
           const actionsHtmlResult = [];
           const actionPrefix = `/actions/${actionType}/`;
-          const actionEntries = actionType === 'brewing'
+          const entries = actionType === 'brewing'
             ? getBrewingProfitEntries(actions, marketJson)
             : actions.map(action => ({ action }));
-          for (const entry of actionEntries) {
+          for (const entry of entries) {
             const { action } = entry;
             if (!isAlchemyType && processingCategory[action.type]) {
               const allowedSet = getAllowedCategorySet(action.type);
@@ -4722,7 +5379,7 @@
               const req = step.levelRequirement;
               return !req || (skillLevelMap.get(req.skillHrid) || 0) >= (req.level || 1);
             });
-            const iconId = action.targetItemHrid ? action.targetItemHrid.startsWith('/items/') ? action.targetItemHrid.slice(7) : action.targetItemHrid : action.hrid.replace(actionPrefix, '').split('#')[0].split('?')[0];
+            const actionIconHref = getActionIconSvg(action);
             const result = entry.result || ProfitCaculation(action, marketJson, true);
 
             // 炼金动作：隐藏利润为负（亏损）的动作
@@ -4756,10 +5413,10 @@
               mainDisplayText = formatNumber(result.profitPerDay);
             }
             const taskBorderStyle = result.isInTaskList ? "outline: 2px solid #ffca28; outline-offset: -2px; box-shadow: 0 0 6px rgba(255, 202, 40, 0.7);" : "";
-            const stepBadgeHtml = result.stepCount > 1 ? `<div class="mwi-profit2-brewing-step-badge" style="position: absolute; bottom: 2px; left: 2px; z-index: 3; ${BREWING_ACCENT_STYLE} font-size: 14px; line-height: 16px; font-weight: bold; pointer-events: none;">${result.stepCount}</div>` : '';
+            const autoBrewingBadge = result.stepCount > 1 ? `<div class="mwi-profit2-brewing-step-badge" style="position:absolute; bottom:2px; left:2px; z-index:3; ${BREWING_ACCENT_STYLE} font-size:14px; line-height:16px; font-weight:bold; pointer-events:none;">${result.stepCount}</div>` : '';
             const catalystIcon = result.catalystIcon || action.catalystIcon;
-            const catalystBadgeHtml = catalystIcon ? `<div class="mwi-profit2-catalyst-badge" style="position: absolute; bottom: 2px; left: 2px; width: 16px; height: 16px; z-index: 3; pointer-events: none; filter: drop-shadow(0 0 2px rgba(0,0,0,0.85));"><svg class="Icon_icon__2LtL_" width="100%" height="100%" viewBox="0 0 32 32"><use href="${getSvg(catalystIcon)}"></use></svg></div>` : '';
-            const actionHtml = `<div class="Item_itemContainer__x7kH1" style="position: relative;"><div><div class="Item_item__2De2O Item_clickable__3viV6 MWIProfit2-item" style="${levelEngouth ? "" : "background-color: var(--color-midnight-800);"} ${taskBorderStyle}" data-mwi-profit2-key="${safeKey}"><div class="Item_iconContainer__5z7j4"><svg role="img" aria-label="${escapeHtml(result.actionNames)}" class="Icon_icon__2LtL_" width="100%" height="100%"><use href="${getSvg(iconId)}"></use></svg></div>${catalystBadgeHtml}${stepBadgeHtml}<div class="mwi-profit2-text" style="z-index: 2; position: absolute; top: 2px; left: 2px; text-align: left; color: ${textColor}; text-shadow: 1px 1px 2px black, 0 0 1em black;">${mainDisplayText}</div><div class="Item_count__1HVvv">${result.ProfitMargin.toFixed(0)}%</div></div></div></div>`;
+            const catalystBadgeHtml = catalystIcon ? `<div class="mwi-profit2-catalyst-badge" style="position: absolute; bottom: 2px; left: 2px; width: 16px; height: 16px; z-index: 3; pointer-events: none; filter: drop-shadow(0 0 2px rgba(0,0,0,0.85));"><svg class="Icon_icon__2LtL_" width="100%" height="100%" viewBox="0 0 32 32"><use data-mwi-profit2-icon="1" href="${getSvg(catalystIcon)}"></use></svg></div>` : '';
+            const actionHtml = `<div class="Item_itemContainer__x7kH1" style="position: relative;"><div><div class="Item_item__2De2O Item_clickable__3viV6 MWIProfit2-item" style="${levelEngouth ? "" : "background-color: var(--color-midnight-800);"} ${taskBorderStyle}" data-mwi-profit2-key="${safeKey}"><div class="Item_iconContainer__5z7j4"><svg role="img" aria-label="${escapeHtml(result.actionNames)}" class="Icon_icon__2LtL_" width="100%" height="100%"><use data-mwi-profit2-icon="1" href="${actionIconHref}"></use></svg></div>${catalystBadgeHtml}${autoBrewingBadge}<div class="mwi-profit2-text" style="z-index: 2; position: absolute; top: 2px; left: 2px; text-align: left; color: ${textColor}; text-shadow: 1px 1px 2px black, 0 0 1em black;">${mainDisplayText}</div><div class="Item_count__1HVvv">${result.ProfitMargin.toFixed(0)}%</div></div></div></div>`;
             actionsHtmlResult.push({
               profitPerHour: result.profitPerHour,
               expPerHour: result.expPerHour || 0,
@@ -4793,9 +5450,9 @@
      */
     function createTooltip() {
       // 1. 增强型样式注入
-      if (!getProfit2ElementById('mwi-profit-cleaner')) {
+      if (!getProfit2ElementById('mwi-profit2-cleaner')) {
         const styleElement = document.createElement('style');
-        styleElement.id = 'mwi-profit2-mwi-profit-cleaner';
+        styleElement.id = 'mwi-profit2-cleaner';
         styleElement.innerHTML = `
             /* 强力屏蔽任何外部插件插入收益面板的评分、资产汇总和脚本元素 */
             .MWIProfit2-item > .script_key,
@@ -4894,6 +5551,49 @@
                 background-color: #e67e22 !important;
                 border-color: #d35400 !important;
             }
+
+            /* Tooltip 自适应宽度与 Buff 表格防换行优化 */
+            #mwi-profit2-profit-tooltip .MuiTooltip-tooltip {
+                min-width: min(360px, 96vw) !important;
+                max-width: min(560px, 96vw) !important;
+                max-height: 88vh !important;
+                overflow-y: auto !important;
+                width: max-content !important;
+                box-sizing: border-box !important;
+            }
+            #mwi-profit2-profit-tooltip .mwi-profit2-buff-wrap {
+                overflow-x: auto;
+                max-width: 100%;
+            }
+            #mwi-profit2-profit-tooltip .mwi-profit2-buff-table {
+                width: 100%;
+                border-collapse: collapse;
+                font-variant-numeric: tabular-nums;
+            }
+            #mwi-profit2-profit-tooltip .mwi-profit2-buff-table th,
+            #mwi-profit2-profit-tooltip .mwi-profit2-buff-table td {
+                white-space: nowrap;
+                padding: 1px 4px;
+                line-height: 1.35;
+                text-align: right;
+            }
+            #mwi-profit2-profit-tooltip .mwi-profit2-buff-table th:first-child,
+            #mwi-profit2-profit-tooltip .mwi-profit2-buff-table td:first-child {
+                padding-left: 0;
+            }
+            #mwi-profit2-profit-tooltip .mwi-profit2-buff-table th:last-child,
+            #mwi-profit2-profit-tooltip .mwi-profit2-buff-table td:last-child {
+                padding-right: 0;
+            }
+            @media (max-width: 480px) {
+                #mwi-profit2-profit-tooltip .mwi-profit2-buff-wrap {
+                    font-size: 9px !important;
+                }
+                #mwi-profit2-profit-tooltip .mwi-profit2-buff-table th,
+                #mwi-profit2-profit-tooltip .mwi-profit2-buff-table td {
+                    padding: 1px 2px;
+                }
+            }
         `;
         document.head.appendChild(styleElement);
       }
@@ -4915,7 +5615,6 @@
       });
       const tooltipInner = document.createElement('div');
       tooltipInner.className = 'MuiTooltip-tooltip MuiTooltip-tooltipPlacementTop css-1spb1s5';
-      tooltipInner.style.minWidth = "360px";
       tooltipInner.style.pointerEvents = 'none';
       const tooltipContent = document.createElement('div');
       tooltipContent.className = 'ItemTooltipText_itemTooltipText__zFq3A';
@@ -5037,8 +5736,10 @@
           isTooltipVisible = true;
           lastHoveredEl = itemContainer;
           const rect = itemContainer.getBoundingClientRect();
-          const xPos = Math.max(0, rect.left - tooltip.offsetWidth);
-          const yPos = Math.max(0, rect.bottom - tooltip.offsetHeight);
+          const maxX = Math.max(0, window.innerWidth - tooltip.offsetWidth);
+          const xPos = Math.max(0, Math.min(rect.left - tooltip.offsetWidth, maxX));
+          const maxY = Math.max(4, window.innerHeight - tooltip.offsetHeight - 4);
+          const yPos = Math.max(4, Math.min(rect.bottom - tooltip.offsetHeight, maxY));
           tooltip.style.transform = `translate(${xPos}px, ${yPos}px)`;
           tooltip.setAttribute('data-popper-placement', 'left');
         } catch (err) {
@@ -5063,7 +5764,223 @@
       const formatted = val.toFixed(2);
       return val > 0 ? `+${formatted}%` : `${formatted}%`;
     }
+    function formatUnitTimeReadable(sec) {
+      if (!isFinite(sec) || sec <= 0) return '0s';
+      if (sec < 60) return `${sec.toFixed(1)}s`;
+      if (sec < 3600) {
+        const m = Math.floor(sec / 60);
+        const s = Math.round(sec % 60);
+        return `${m}${t('分', 'm')}${s > 0 ? `${s}${t('秒', 's')}` : ''}`;
+      }
+      const h = Math.floor(sec / 3600);
+      const m = Math.floor(sec % 3600 / 60);
+      return `${h}${t('时', 'h')}${m > 0 ? `${m}${t('分', 'm')}` : ''}`;
+    }
+    function formatMultiStepTooltipContent(data) {
+      let totalInputAsk = 0,
+        totalInputBid = 0;
+      let totalInputMedianAsk = 0,
+        totalInputMedianBid = 0;
+      const inputTableHtmls = [];
+      for (const input of data.inputItems || []) {
+        totalInputAsk += (input.ask || 0) * input.count;
+        totalInputBid += (input.bid || 0) * input.count;
+        totalInputMedianAsk += (input.medianAsk ?? 0) * input.count;
+        totalInputMedianBid += (input.medianBid ?? 0) * input.count;
+        inputTableHtmls.push(`
+            <tr>
+                <td style="text-align: left;">${input.name}</td>
+                <td style="text-align: right;">${formatNumber(input.count)}</td>
+                <td style="text-align: right;">${formatNumber(input.ask)}</td>
+                <td style="text-align: left;">${generateDiffInfo(input, "ask")}</td>
+                <td style="text-align: right;">${formatNumber(input.bid)}</td>
+                <td style="text-align: left;">${generateDiffInfo(input, "bid")}</td>
+                <td style="text-align: right;">${formatNumber(input.countPerHour)}</td>
+            </tr>
+        `);
+      }
+      let totalOutputAsk = 0,
+        totalOutputBid = 0;
+      let totalOutputMedianAsk = 0,
+        totalOutputMedianBid = 0;
+      const outputTableHtmls = [];
+      for (const output of data.outputItems || []) {
+        totalOutputAsk += (output.ask || 0) * output.count;
+        totalOutputBid += (output.bid || 0) * output.count;
+        totalOutputMedianAsk += (output.medianAsk ?? 0) * output.count;
+        totalOutputMedianBid += (output.medianBid ?? 0) * output.count;
+        outputTableHtmls.push(`
+            <tr>
+                <td style="text-align: left;">${output.name}</td>
+                <td style="text-align: right;">${formatNumber(output.count)}</td>
+                <td style="text-align: right;">${formatNumber(output.ask)}</td>
+                <td style="text-align: left;">${generateDiffInfo(output, "ask")}</td>
+                <td style="text-align: right;">${formatNumber(output.bid)}</td>
+                <td style="text-align: left;">${generateDiffInfo(output, "bid")}</td>
+                <td style="text-align: right;">${formatNumber(output.countPerHour)}</td>
+            </tr>
+        `);
+      }
+      const scopeLabel = data.scope === 'with_materials' ? t('含材料', 'With Materials') : t('仅升级链', 'Upgrade Only');
+      const diffDay = data.profitDiffPerDay || 0;
+      const diffColor = diffDay >= 0 ? '#1b7f3a' : '#c62828';
+      const diffSign = diffDay > 0 ? '+' : '';
+      const diffText = `${diffSign}${formatNumber(diffDay)}/${t('天', 'd')}`;
+      const stepRowsHtml = (data.steps || []).map((s, idx) => `
+        <tr style="border-bottom: 1px solid rgba(128, 70, 0, 0.35);">
+            <td style="text-align: left; white-space: nowrap;">${idx + 1}. ${s.name}${s.hasLoadout ? ' 🥋' : ''}</td>
+            <td style="text-align: center; white-space: nowrap;">${s.skillName}</td>
+            <td style="text-align: right;">${formatNumber(s.actionsPerUnit)}</td>
+            <td style="text-align: right;">${formatNumber(s.actionsPerHour)}</td>
+            <td style="text-align: right; font-weight: bold;">${s.timeSharePercent.toFixed(1)}%</td>
+            <td style="text-align: right; color: ${(s.singleStepProfitPerDay || 0) >= 0 ? '#2e7d32' : '#c62828'};">${formatNumber(s.singleStepProfitPerDay || 0)}</td>
+        </tr>
+    `).join('');
+      let autoOptHtml = '';
+      if (data.autoOptimize) {
+        let verdictTitle = '';
+        if (data.recommendationType === 'single_step') {
+          verdictTitle = t('建议：直接市场买前置（单步利润更高）', 'Best: Buy intermediates (1-Step is highest)');
+        } else if (data.recommendationType === 'full_craft') {
+          verdictTitle = t(`建议：所选 ${data.actualStepCount} 步全部自产最优`, `Best: Full ${data.actualStepCount}-step self-craft`);
+        } else {
+          verdictTitle = t(`建议：混合生产（自产 ${data.actualStepCount} 步 + 部分市场买）`, `Best: Hybrid (${data.actualStepCount} steps + buy selected)`);
+        }
+        const vsSingleSign = (data.profitVsSingleStepPerDay || 0) > 0 ? '+' : '';
+        const vsFullSign = (data.profitVsFullCraftPerDay || 0) > 0 ? '+' : '';
+        const buyListHtml = data.recommendedBuyItems && data.recommendedBuyItems.length > 0 ? `<div style="margin-top: 3px; color: #b71c1c;">🛒 <strong>${t('建议市场购买:', 'Buy from Market:')}</strong> ${data.recommendedBuyItems.map(item => `${item.name} <span style="color:#6d4c41;">(${t('单步', '1S')} ${formatNumber(item.singleStepProfitPerDay)}/${t('天', 'd')})</span>`).join('、')}</div>` : '';
+        autoOptHtml = `
+            <div style="background: rgba(27, 127, 58, 0.12); border: 1px solid rgba(27, 127, 58, 0.5); border-radius: 4px; padding: 6px 8px; margin: 6px 0; font-size: 11px; color: #1b5e20;">
+                <div style="font-weight: bold;">🤖 ${verdictTitle}</div>
+                <div style="margin-top: 2px; font-size: 10px; color: #3e2723;">
+                    ${t('最优日利润', 'Optimal')}: <b>${formatNumber(data.profitPerDay)}</b>
+                    | ${t('单步直购', '1-Step')}: ${formatNumber(data.singleStepProfitPerDay)} (${vsSingleSign}${formatNumber(data.profitVsSingleStepPerDay || 0)})
+                    | ${t(`全${data.fullCraftStepCount}步自产`, `Full ${data.fullCraftStepCount}S`)}: ${formatNumber(data.fullCraftProfitPerDay)} (${vsFullSign}${formatNumber(data.profitVsFullCraftPerDay || 0)})
+                </div>
+                ${buyListHtml}
+            </div>
+        `;
+      }
+      const skillExpHtml = data.expBySkill && data.expBySkill.length > 1 ? `<div style="font-size: 0.88em; color: #5d4037; margin-left: 6px;">${data.expBySkill.map(s => `${s.skillName}: ${formatNumber(s.expPerHour)}/h`).join(' | ')}</div>` : '';
+      const costDiffHtml = data.singleStepCostPerItem > 0 ? ` | ${t('单步直购成本', '1-Step Cost')}: ${formatNumber(data.singleStepCostPerItem)} (${data.costDiffPerItem <= 0 ? '' : '+'}${formatNumber(data.costDiffPerItem)})` : '';
+      return `
+        <div class="ItemTooltipText_name__2JAHA">
+            <span>[${data.autoOptimize ? t('自动最优', 'Auto-Opt') : t('多步', 'Multi')} · ${data.actualStepCount}${t('步', 'S')} · ${scopeLabel}] ${data.actionNames}</span>
+        </div>
+
+        ${autoOptHtml}
+
+        <div style="background: rgba(0, 123, 167, 0.1); border: 1px solid rgba(0, 123, 167, 0.4); border-radius: 4px; padding: 6px 8px; margin: 6px 0; font-size: 11px; color: #3e2723;">
+            <div style="display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap;">
+                <span><strong>${t('当前日利润:', 'Plan Profit/d:')}</strong> <b style="color: #1b5e20;">${formatNumber(data.profitPerDay)}</b></span>
+                <span><strong>${t('单步直购:', '1-Step/d:')}</strong> ${formatNumber(data.singleStepProfitPerDay)}</span>
+                <span><strong>${t('差额:', 'Diff:')}</strong> <b style="color: ${diffColor};">${diffText}</b></span>
+            </div>
+            <div style="margin-top: 3px; font-size: 10px; color: #5d4037;">
+                ${t('每小时成品:', 'Units/h:')} <b>${formatNumber(data.unitsPerHour)}</b> | ${t('单件总耗时:', 'Time/Unit:')} <b>${formatUnitTimeReadable(data.totalTimeSecPerUnit)}</b>
+                ${!data.autoOptimize && data.buyFromMarket?.length > 0 ? ` | ${t(`已指定 ${data.buyFromMarket.length} 项市场买`, `${data.buyFromMarket.length} bought`)}` : ''}
+            </div>
+        </div>
+
+        <div class="mwi-profit2-buff-wrap" style="color: #804600; font-size: 10px; margin-bottom: 6px;">
+            <div style="font-weight: bold; margin-bottom: 2px;">${t('生产链路明细（各步自动应用对应技能配装/茶水/符石）', 'Production Chain (Uses each skill\'s gear/loadout/drinks)')}</div>
+            <table class="mwi-profit2-buff-table">
+                <tbody>
+                    <tr style="border-bottom: 1px solid #804600;">
+                        <th style="text-align: left;">${t('步骤', 'Step')}</th>
+                        <th style="text-align: center;">${t('技能', 'Skill')}</th>
+                        <th style="text-align: right;">${t('单件需次', 'Acts/Unit')}</th>
+                        <th style="text-align: right;">${t('次/小时', 'Acts/h')}</th>
+                        <th style="text-align: right;">${t('耗时占比', 'Time %')}</th>
+                        <th style="text-align: right;">${t('单步日利', '1S/d')}</th>
+                    </tr>
+                    ${stepRowsHtml}
+                </tbody>
+            </table>
+        </div>
+
+        <div style="color: #804600; font-size: 10px;">
+            <table style="width:100%; border-collapse: collapse;">
+                <tbody>
+                    <tr style="border-bottom: 1px solid #804600;">
+                        <th style="text-align: left;">${t('外部原料 / 茶水', 'External Mat / Drink')}</th>
+                        <th style="text-align: center;">${t('单件数量', 'Qty/Unit')}</th>
+                        <th style="text-align: right;">${t('出售价', 'Ask')}</th>
+                        <th style="text-align: left;"></th>
+                        <th style="text-align: right;">${t('收购价', 'Bid')}</th>
+                        <th style="text-align: left;"></th>
+                        <th style="text-align: right;">${t('数量/小时', 'Qty/h')}</th>
+                    </tr>
+                    <tr style="border-bottom: 1px solid #804600;">
+                        <td style="text-align: left;"><b>${t('合计', 'Total')}</b></td>
+                        <td style="text-align: right;"><b>/</b></td>
+                        <td style="text-align: right;"><b>${formatNumber(totalInputAsk)}</b></td>
+                        <th style="text-align: left;">${generateDiffInfo({
+    ask: totalInputAsk,
+    medianAsk: totalInputMedianAsk
+  }, "ask")}</th>
+                        <td style="text-align: right;"><b>${formatNumber(totalInputBid)}</b></td>
+                        <th style="text-align: left;">${generateDiffInfo({
+    bid: totalInputBid,
+    medianBid: totalInputMedianBid
+  }, "bid")}</th>
+                        <td style="text-align: right;"><b>/</b></td>
+                    </tr>
+                    ${inputTableHtmls.join('\n')}
+                </tbody>
+            </table>
+        </div>
+        <div><strong>${t('每小时总支出:', 'Total Expenditure/h:')}</strong> ${formatNumber(data.expendPerHour)}</div>
+
+        <div style="color: #804600; font-size: 10px; margin-top: 4px;">
+            <table style="width:100%; border-collapse: collapse;">
+                <tbody>
+                    <tr style="border-bottom: 1px solid #804600;">
+                        <th style="text-align: left;">${t('最终成品 / 副产', 'Final / Side Output')}</th>
+                        <th style="text-align: center;">${t('单件产出', 'Qty/Unit')}</th>
+                        <th style="text-align: right;">${t('出售价', 'Ask')}</th>
+                        <th style="text-align: left;"></th>
+                        <th style="text-align: right;">${t('收购价', 'Bid')}</th>
+                        <th style="text-align: left;"></th>
+                        <th style="text-align: right;">${t('数量/小时', 'Qty/h')}</th>
+                    </tr>
+                    <tr style="border-bottom: 1px solid #804600;">
+                        <td style="text-align: left;"><b>${t('合计', 'Total')}</b></td>
+                        <td style="text-align: right;"><b>/</b></td>
+                        <td style="text-align: right;"><b>${formatNumber(totalOutputAsk)}</b></td>
+                        <th style="text-align: left;">${generateDiffInfo({
+    ask: totalOutputAsk,
+    medianAsk: totalOutputMedianAsk
+  }, "ask")}</th>
+                        <td style="text-align: right;"><b>${formatNumber(totalOutputBid)}</b></td>
+                        <th style="text-align: left;">${generateDiffInfo({
+    bid: totalOutputBid,
+    medianBid: totalOutputMedianBid
+  }, "bid")}</th>
+                        <td style="text-align: right;"><b>/</b></td>
+                    </tr>
+                    ${outputTableHtmls.join('\n')}
+                </tbody>
+            </table>
+        </div>
+        <div><strong>${t('每小时总收入(税后4%):', 'Total Income/h (Taxed 4%):')}</strong> ${formatNumber(data.incomePerHour)}</div>
+        <div><strong>${t('每小时利润(税后4%):', 'Profit/h (Taxed 4%):')}</strong> ${formatNumber(data.profitPerHour)} (${data.ProfitMargin.toFixed(1)}%)</div>
+        <div><strong>${t('每小时总经验:', 'Total Exp/h:')}</strong> ${formatNumber(data.expPerHour)}</div>
+        ${skillExpHtml}
+        <div style="border-top: 1px dashed rgba(128, 70, 0, 0.35); margin-top: 5px; padding-top: 4px; color: #b26a00;">
+            <div><strong>${t('多步单件自用成本(不计税):', 'Multi-Step Cost/Item (No Tax):')}</strong> ${formatNumber(data.costPerItem)}</div>
+            <div style="font-size: 0.85em; margin-left: 6px;">
+                ${t('外部原料:', 'Raw Mat:')} ${formatNumber(data.materialCostPerItem)} | ${t('全链路茶水:', 'Drinks:')} ${formatNumber(data.drinkCostPerItem)}${costDiffHtml}
+            </div>
+        </div>
+    `;
+    }
     function formatTooltipContent(data) {
+      const missingNotice = data.scrollSimulationMissing?.length
+        ? `<div style="color:#804600;">${t('卷轴数据未就绪，以下卷轴暂按当前状态计算：', 'Scroll data unavailable; using current state for: ')}${escapeHtml(data.scrollSimulationMissing.join('、'))}</div>` : '';
+      if (data?.isMultiStep) {
+        return missingNotice + formatMultiStepTooltipContent(data);
+      }
       let totalInputAsk = 0,
         totalInputBid = 0;
       let totalInputMedianAsk = 0,
@@ -5132,7 +6049,7 @@
     ` : '';
       const content = `
         <div class="ItemTooltipText_name__2JAHA"><span>${data.actionNames}</span></div>
-            ${data.scrollSimulationMissing?.length ? `<div style="color:#804600;">${t('卷轴数据未就绪，以下卷轴暂按当前状态计算：', 'Scroll data unavailable; using current state for: ')}${escapeHtml(data.scrollSimulationMissing.join('、'))}</div>` : ''}
+            ${missingNotice}
             
             ${estimateHtml}
 
@@ -5200,102 +6117,107 @@
                 </table>
             </div>
             <div><strong>${data.isCoinify || data.actionHrid && data.actionHrid.includes('/actions/alchemy/coinify') ? t('每小时收入:', 'Income/h:') : t('每小时收入(税后4%):', 'Income/h (Taxed 4%):')}</strong> ${formatNumber(data.outputPerHour.bid)}</div>
-            <div style="color: #804600; font-size: 10px;">
-                <table style="width:100%; border-collapse: collapse;">
-                    <tbody>
-                        <tr style="border-bottom: 1px solid #804600;">
-                            <th style="text-align: right;">${t('类型', 'Buff Type')}</th>
-                            <th style="text-align: right;">${t('速度', 'Speed')}</th>
-                            <th style="text-align: right;">${t('效率', 'Eff.')}</th>
-                            <th style="text-align: right;">${t('加工', 'Proc')}</th>
-                            <th style="text-align: right;">${t('采集/美食', 'Gath./Gmt.')}</th>
-                            <th style="text-align: right;">${t('稀有', 'Rare')}</th>
-                            <th style="text-align: right;">${t('精华', 'Essence')}</th>
-                            <th style="text-align: right;">${t('经验', 'Exp')}</th>
-                        </tr>
-                        <tr style="border-bottom: 1px solid #804600;">
-                            <td style="text-align: right;"><b>${t('社区', 'Comm')}</b></td>
-                            <td style="text-align: right;"><b> ${formatPercent(data.communityBuff.action_speed)} </b></td>
-                            <td style="text-align: right;"><b> ${formatPercent(data.communityBuff.efficiency)} </b></td>
-                            <td style="text-align: right;"><b> ${formatPercent(data.communityBuff.processing)} </b></td>
-                            <td style="text-align: right;"><b> ${formatPercent(data.communityBuff.gathering)} </b></td>
-                            <td style="text-align: right;"><b> ${formatPercent(data.communityBuff.rare_find)} </b></td>
-                            <td style="text-align: right;"><b> - </b></td>
-                            <td style="text-align: right;"><b> ${formatPercent(data.communityBuff.wisdom)} </b></td>
-                        </tr>
-                        <tr style="border-bottom: 1px solid #804600;">
-                            <td style="text-align: right;"><b>${t('茶', 'Tea')}</b></td>
-                            <td style="text-align: right;"><b> ${formatPercent(data.teaBuffs.action_speed)} </b></td>
-                            <td style="text-align: right;"><b> ${formatPercent(data.teaBuffs.efficiency)} </b></td>
-                            <td style="text-align: right;"><b> ${formatPercent(data.teaBuffs.processing)} </b></td>
-                            <td style="text-align: right;"><b> ${formatPercent(data.teaBuffs.gathering)} </b></td>
-                            <td style="text-align: right;"><b> ${formatPercent(data.teaBuffs.rare_find)} </b></td>
-                            <td style="text-align: right;"><b> - </b></td>
-                            <td style="text-align: right;"><b> ${formatPercent(data.teaBuffs.wisdom)} </b></td>
-                        </tr>
-                        <tr style="border-bottom: 1px solid #804600;">
-                            <td style="text-align: right;"><b>${t('装备', 'Equip')}</b></td>
-                            <td style="text-align: right;"><b> ${formatPercent(data.equipmentBuff.action_speed)} </b></td>
-                            <td style="text-align: right;"><b> ${formatPercent(data.equipmentBuff.efficiency)} </b></td>
-                            <td style="text-align: right;"><b> ${formatPercent(data.equipmentBuff.processing)} </b></td>
-                            <td style="text-align: right;"><b> ${formatPercent(data.equipmentBuff.gathering)} </b></td>
-                            <td style="text-align: right;"><b> ${formatPercent(data.equipmentBuff.rare_find)} </b></td>
-                            <td style="text-align: right;"><b> ${formatPercent(data.equipmentBuff.essence_find)} </b></td>
-                            <td style="text-align: right;"><b> ${formatPercent(data.equipmentBuff.wisdom)} </b></td>
-                        </tr>
-                        <tr style="border-bottom: 1px solid #804600;">
-                            <td style="text-align: right;"><b>${t('等级', 'Level')}</b></td>
-                            <td style="text-align: right;"><b> - </b></td>
-                            <td style="text-align: right;"><b> ${formatPercent(data.levelEffBuff)} </b></td>
-                            <td style="text-align: right;"><b> - </b></td>
-                            <td style="text-align: right;"><b> - </b></td>
-                            <td style="text-align: right;"><b> - </b></td>
-                            <td style="text-align: right;"><b> - </b></td>
-                            <td style="text-align: right;"><b> - </b></td>
-                        </tr>
-                        <tr style="border-bottom: 1px solid #804600;">
-                            <td style="text-align: right;"><b>${t('房子', 'House')}</b></td>
-                            <td style="text-align: right;"><b> ${formatPercent(data.houseBuff.action_speed)} </b></td>
-                            <td style="text-align: right;"><b> ${formatPercent(data.houseBuff.efficiency)} </b></td>
-                            <td style="text-align: right;"><b> ${formatPercent(data.houseBuff.processing)} </b></td>
-                            <td style="text-align: right;"><b> ${formatPercent(data.houseBuff.gathering)} </b></td>
-                            <td style="text-align: right;"><b> ${formatPercent(data.houseBuff.rare_find)} </b></td>
-                            <td style="text-align: right;"><b> - </b></td>
-                            <td style="text-align: right;"><b> ${formatPercent(data.houseBuff.wisdom)} </b></td>
-                        </tr>
-                        <tr style="border-bottom: 1px solid #804600;">
-                            <td style="text-align: right;"><b>${t('成就', 'Achiev')}</b></td>
-                            <td style="text-align: right;"><b> ${formatPercent(data.achievementBuff.action_speed)} </b></td>
-                            <td style="text-align: right;"><b> ${formatPercent(data.achievementBuff.efficiency)} </b></td>
-                            <td style="text-align: right;"><b> ${formatPercent(data.achievementBuff.processing)} </b></td>
-                            <td style="text-align: right;"><b> ${formatPercent(data.achievementBuff.gathering)} </b></td>
-                            <td style="text-align: right;"><b> ${formatPercent(data.achievementBuff.rare_find)} </b></td>
-                            <td style="text-align: right;"><b> - </b></td>
-                            <td style="text-align: right;"><b> ${formatPercent(data.achievementBuff.wisdom)} </b></td>
-                        </tr>
-                        <tr style="border-bottom: 1px solid #804600;">
-                            <td style="text-align: right;"><b>${t('卷轴', 'Scroll')}</b></td>
-                            <td style="text-align: right;"><b> ${formatPercent(data.personalBuff.action_speed)} </b></td>
-                            <td style="text-align: right;"><b> ${formatPercent(data.personalBuff.efficiency)} </b></td>
-                            <td style="text-align: right;"><b> ${formatPercent(data.personalBuff.processing)} </b></td>
-                            <td style="text-align: right;"><b> ${formatPercent(data.personalBuff.gathering)} </b></td>
-                            <td style="text-align: right;"><b> ${formatPercent(data.personalBuff.rare_find)} </b></td>
-                            <td style="text-align: right;"><b> - </b></td>
-                            <td style="text-align: right;"><b> ${formatPercent(data.personalBuff.wisdom)} </b></td>
-                        </tr>
-                        <tr style="border-bottom: 1px solid #804600;">
-                            <td style="text-align: right;"><b>${t('公会', 'Guild')}</b></td>
-                            <td style="text-align: right;"><b> ${formatPercent(data.guildBuff.action_speed)} </b></td>
-                            <td style="text-align: right;"><b> ${formatPercent(data.guildBuff.efficiency)} </b></td>
-                            <td style="text-align: right;"><b> ${formatPercent(data.guildBuff.processing)} </b></td>
-                            <td style="text-align: right;"><b> ${formatPercent(data.guildBuff.gathering)} </b></td>
-                            <td style="text-align: right;"><b> ${formatPercent(data.guildBuff.rare_find)} </b></td>
-                            <td style="text-align: right;"><b> ${formatPercent(data.guildBuff.essence_find)} </b></td>
-                            <td style="text-align: right;"><b> ${formatPercent(data.guildBuff.wisdom)} </b></td>
-                        </tr>
-                    </tbody>
-                </table>
-            </div>
+            ${(() => {
+    const actionHrid = data.actionHrid || '';
+    const skillHrid = data.skillHrid || '';
+    const isGathering = actionHrid.includes('/milking/') || actionHrid.includes('/foraging/') || actionHrid.includes('/woodcutting/') || skillHrid === '/skills/milking' || skillHrid === '/skills/foraging' || skillHrid === '/skills/woodcutting';
+    const isGourmet = actionHrid.includes('/cooking/') || actionHrid.includes('/brewing/') || skillHrid === '/skills/cooking' || skillHrid === '/skills/brewing';
+    const buffRows = [{
+      label: t('社区', 'Comm'),
+      b: data.communityBuff,
+      showEssence: false
+    }, {
+      label: t('茶', 'Tea'),
+      b: data.teaBuffs,
+      showEssence: false
+    }, {
+      label: t('装备', 'Equip'),
+      b: data.equipmentBuff,
+      showEssence: true
+    }, {
+      label: t('符石', 'Talisman'),
+      b: data.talismanBuff,
+      showEssence: true
+    }, {
+      label: t('等级', 'Level'),
+      b: {
+        efficiency: data.levelEffBuff
+      },
+      showEssence: false
+    }, {
+      label: t('房子', 'House'),
+      b: data.houseBuff,
+      showEssence: false
+    }, {
+      label: t('成就', 'Achiev'),
+      b: data.achievementBuff,
+      showEssence: false
+    }, {
+      label: t('卷轴', 'Scroll'),
+      b: data.personalBuff,
+      showEssence: false
+    }, {
+      label: t('公会', 'Guild'),
+      b: data.guildBuff,
+      showEssence: true
+    }];
+    const hasAnyVal = field => buffRows.some(r => Math.abs(parseFloat(r.b?.[field]) || 0) >= 0.0001);
+    const showProcessing = isGathering || hasAnyVal('processing');
+    const showGathering = isGathering || isGourmet || hasAnyVal('gathering');
+    const gatheringLabel = isGourmet ? t('美食', 'Gmt.') : isGathering ? t('采集', 'Gath.') : t('采集/美食', 'Gath./Gmt.');
+    const headerCells = [`<th>${t('类型', 'Type')}</th>`, `<th>${t('速度', 'Speed')}</th>`, `<th>${t('效率', 'Eff.')}</th>`, ...(showProcessing ? [`<th>${t('加工', 'Proc')}</th>`] : []), ...(showGathering ? [`<th>${gatheringLabel}</th>`] : []), `<th>${t('稀有', 'Rare')}</th>`, `<th>${t('精华', 'Ess.')}</th>`, `<th>${t('经验', 'Exp')}</th>`].join('');
+    const rowsHtml = buffRows.map(({
+      label,
+      b,
+      showEssence
+    }) => {
+      const rowExp = (b?.wisdom || 0) + (b?.action_experience || 0);
+      const cells = [`<td><b>${label}</b></td>`, `<td><b>${formatPercent(b?.action_speed)}</b></td>`, `<td><b>${formatPercent(b?.efficiency)}</b></td>`, ...(showProcessing ? [`<td><b>${formatPercent(b?.processing)}</b></td>`] : []), ...(showGathering ? [`<td><b>${formatPercent(b?.gathering)}</b></td>`] : []), `<td><b>${formatPercent(b?.rare_find)}</b></td>`, `<td><b>${showEssence ? formatPercent(b?.essence_find) : '-'}</b></td>`, `<td><b>${formatPercent(rowExp)}</b></td>`].join('');
+      return `<tr style="border-bottom: 1px solid #804600;">${cells}</tr>`;
+    }).join('');
+    return `
+                    <div class="mwi-profit2-buff-wrap" style="color: #804600; font-size: 10px;">
+                        <table class="mwi-profit2-buff-table">
+                            <tbody>
+                                <tr style="border-bottom: 1px solid #804600;">${headerCells}</tr>
+                                ${rowsHtml}
+                            </tbody>
+                        </table>
+                    </div>
+                `;
+  })()}
+            ${(() => {
+    const sm = data.specialModifiers;
+    if (!sm) return '';
+    const lines = [];
+    if (sm.abundance > 0) {
+      const mult = (1 + 2 * sm.abundance / 100).toFixed(3);
+      lines.push(`<div>${t('丰饶', 'Abundance')}: <b>${formatPercent(sm.abundance)}</b> (${t('采集期望', 'Gather')} ×${mult})</div>`);
+    }
+    if (sm.prosperity > 0) {
+      const coinsTxt = sm.prosperityCoinsPerAction > 0 ? ` (+${formatNumber(sm.prosperityCoinsPerAction)} ${t('免税金币/次', 'Coins/Act')})` : '';
+      lines.push(`<div>${t('招财', 'Prosperity')}: <b>${formatPercent(sm.prosperity)}</b>${coinsTxt}</div>`);
+    }
+    if (sm.invigoration > 0) {
+      const mult = (1 + sm.invigoration / 100).toFixed(3);
+      lines.push(`<div>${t('振奋', 'Invigoration')}: <b>${formatPercent(sm.invigoration)}</b> (${t('饮料效果', 'Drink Effect')} ×${mult})</div>`);
+    }
+    if (sm.conservation > 0) {
+      const mult = Math.max(0, 1 - sm.conservation / 100).toFixed(3);
+      lines.push(`<div>${t('节用', 'Conservation')}: <b>${formatPercent(sm.conservation)}</b> (${t('催化剂消耗', 'Catalyst Cost')} ×${mult})</div>`);
+    }
+    if (sm.epiphany > 0) {
+      const mult = (1 + sm.epiphany / 100).toFixed(3);
+      lines.push(`<div>${t('顿悟', 'Epiphany')}: <b>${formatPercent(sm.epiphany)}</b> (${t('经验期望', 'Exp')} ×${mult})</div>`);
+    }
+    if (lines.length === 0) return '';
+    return `
+                <div style="background: rgba(255, 193, 7, 0.08); border: 1px solid rgba(255, 193, 7, 0.35); border-radius: 4px; padding: 4px 6px; margin: 5px 0; font-size: 11px; color: #b26a00;">
+                    <div style="font-weight: 600; margin-bottom: 2px;">${t('符石特殊词条 (仅生效于当前动作)', 'Talisman Special Modifiers')}</div>
+                    ${lines.join('')}
+                </div>
+            `;
+  })()}
             ${(() => {
     if (data.isInTaskList && !(data.stepCount > 1)) {
       const speedVal = data.taskSpeedPercent && data.taskSpeedPercent > 0 ? formatPercent(data.taskSpeedPercent) : t('未装备任务徽章', 'Task Badge Not Equipped');
@@ -5313,7 +6235,7 @@
             <div>${data.stepCount > 1 ? t('每小时完整流程:', 'Cycles/h:') : t('每小时动作:', 'Actions/h:')} ${data.actionPerHour.toFixed(2)}</div>
             ${data.teaBuffs.artisan > 0 ? `<div>${t('茶减少消耗:', 'Artisan Buff:')} ${data.teaBuffs.artisan.toFixed(2)}%</div>` : ''}
             <div><strong>${data.isCoinify || data.actionHrid && data.actionHrid.includes('/actions/alchemy/coinify') ? t('每小时利润:', 'Profit/h:') : t('每小时利润(税后4%):', 'Profit/h (Taxed 4%):')}</strong> ${formatNumber(data.profitPerHour)}</div>
-            <div><strong>${data.stepCount > 1 ? t('每轮经验值:', 'Exp/Cycle:') : t('单次经验值:', 'Exp/Action:')}</strong> ${formatNumber(data.expPerAction)}</div>
+            <div><strong>${data.stepCount > 1 ? t('每轮经验值:', 'Exp/Cycle:') : t('单次经验值:', 'Exp/Action:')}</strong> ${formatNumber(data.expPerAction)}${data.specialModifiers?.epiphany > 0 && typeof data.baseExpPerAction === 'number' ? ` (${t('不含顿悟', 'No Epiphany')} ${Math.abs(data.baseExpPerAction) < 1e5 ? Number(data.baseExpPerAction.toFixed(1)) : formatNumber(data.baseExpPerAction)})` : ''}</div>
             <div><strong>${t('每小时经验值:', 'Exp/h:')}</strong> ${formatNumber(data.expPerHour)}</div>
             ${(() => {
     if (data.isAlchemy && typeof data.alchemySuccessRate === 'number') {
@@ -5354,7 +6276,7 @@
       if (!settings || typeof settings !== 'object') {
         settings = {};
       }
-      const validCategories = ['milking', 'foraging', 'woodcutting', 'cheesesmithing', 'crafting', 'tailoring', 'cooking', 'brewing', 'alchemy', 'alchemy_coinify', 'alchemy_decompose', 'alchemy_transmute'];
+      const validCategories = ['multi_step', 'milking', 'foraging', 'woodcutting', 'cheesesmithing', 'crafting', 'tailoring', 'cooking', 'brewing', 'alchemy', 'alchemy_coinify', 'alchemy_decompose', 'alchemy_transmute'];
       const validDataSources = ['Official', 'Mooket'];
 
       const savedScrollModes = settings.scrollSimulationModes;
@@ -5512,6 +6434,38 @@
       if (typeof settings.actionTypeLoadoutMap !== 'object' || settings.actionTypeLoadoutMap === null) {
         settings.actionTypeLoadoutMap = {};
       }
+
+      // 验证 multiStepItems (多步生产计算配置列表)
+      if (!Array.isArray(settings.multiStepItems)) {
+        settings.multiStepItems = [];
+      } else {
+        const seenIds = new Set();
+        const cleaned = [];
+        settings.multiStepItems.forEach((raw, idx) => {
+          if (!raw || typeof raw !== 'object') return;
+          const actionHrid = typeof raw.actionHrid === 'string' ? raw.actionHrid.trim() : '';
+          if (!actionHrid.startsWith('/actions/')) return;
+          const scope = raw.scope === 'with_materials' ? 'with_materials' : 'upgrade_only';
+          const parsedSteps = parseInt(raw.steps, 10);
+          const steps = raw.steps === 0 || raw.steps === 'all' ? 0 : !isNaN(parsedSteps) && parsedSteps >= 1 ? parsedSteps : 2;
+          const buyFromMarket = Array.isArray(raw.buyFromMarket) ? [...new Set(raw.buyFromMarket.filter(h => typeof h === 'string' && h.startsWith('/items/')))] : [];
+          const autoOptimize = raw.autoOptimize === true;
+          let id = typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : `ms_${idx}_${actionHrid}_${scope}_${steps}`;
+          while (seenIds.has(id)) {
+            id = `${id}_${cleaned.length}`;
+          }
+          seenIds.add(id);
+          cleaned.push({
+            id,
+            actionHrid,
+            scope,
+            steps,
+            buyFromMarket,
+            autoOptimize
+          });
+        });
+        settings.multiStepItems = cleaned;
+      }
       return settings;
     }
 
@@ -5551,7 +6505,8 @@
         actionCategories: ['milking', 'foraging', 'woodcutting', 'cheesesmithing', 'crafting', 'tailoring', 'cooking', 'brewing'],
         customPrices: {},
         subCategories: [],
-        actionTypeLoadoutMap: {}
+        actionTypeLoadoutMap: {},
+        multiStepItems: []
       };
     }
 
@@ -5646,7 +6601,6 @@
         globals.characterName = characterName;
       }
       if (isDifferent) {
-        // Do not learn the previous character's still-cached buffs under the new ID.
         globals.initCharacterData_personalActionTypeBuffsMap = {};
         const charSettings = loadSettingsForCharacter(characterId);
         globals.profitSettings = charSettings;
@@ -5725,6 +6679,9 @@
       }, {
         value: "/action_categories/crafting/trinket",
         en: "Trinket"
+      }, {
+        value: "/action_categories/crafting/talisman",
+        en: "Talisman"
       }],
       tailoring: [{
         value: "/action_categories/tailoring/feet",
@@ -5745,13 +6702,19 @@
         value: "/action_categories/tailoring/pouch",
         en: "Pouch"
       }, {
+        value: "/action_categories/tailoring/belt",
+        en: "Belt"
+      }, {
         value: "/action_categories/tailoring/back",
         en: "Back"
       }]
     };
     function getCatName(val, en) {
-      if (globals.isZHInGameSetting && zhTranslation.actionCategoryNames?.[val]) {
-        return zhTranslation.actionCategoryNames[val];
+      if (globals.isZHInGameSetting) {
+        syncGameTranslations();
+        if (ZHActionCategoryNames[val]) {
+          return ZHActionCategoryNames[val];
+        }
       }
       const zhMap = {
         "Tool": "工具",
@@ -5771,7 +6734,9 @@
         "Neck": "项链",
         "Charm": "护符",
         "Trinket": "饰品",
+        "Talisman": "符石",
         "Pouch": "袋子",
+        "Belt": "腰带",
         "Back": "背部"
       };
       return globals.isZHInGameSetting ? zhMap[en] || en : en;
@@ -6101,6 +7066,12 @@
                                             <label class="form-check-label" for="mwi-profit2-alchemy_transmuteCheck" style="color: #f1e4d3;">${t('炼金: 转化', 'Alchemy: Transmute')}</label>
                                         </div>
                                     </div>
+                                    <div class="col-12 mt-1 pt-1" style="border-top: 1px dashed rgba(128, 70, 0, 0.3);">
+                                        <div class="form-check">
+                                            <input class="form-check-input" type="checkbox" id="mwi-profit2-multi_stepCheck" value="multi_step" style="accent-color: #e67e22;">
+                                            <label class="form-check-label fw-bold" for="mwi-profit2-multi_stepCheck" style="color: #81ecec;">🔗 ${t('多步生产（显示在面板顶部）', 'Multi-Step Production (Pinned at Top)')}</label>
+                                        </div>
+                                    </div>
                                 </div>
                             </div>
                         </div>
@@ -6119,7 +7090,53 @@
                         </div>
                     </div>
 
-                    <!-- 5. 自定义价格 -->
+                    <!-- 5. 多步生产计算 -->
+                    <div class="p-3 mb-3 rounded" style="background: #20140a; border: 1px solid #804600;">
+                        <label class="form-label d-flex justify-content-between align-items-center w-100 mb-0" data-mwi-profit2-toggle="collapse" data-mwi-profit2-target="#mwi-profit2-multiStepCollapse" aria-expanded="false" aria-controls="mwi-profit2-multiStepCollapse" style="cursor: pointer; color: #ffb74d; font-weight: bold; font-size: 0.95em;">
+                            <span>🔗 ${t('多步生产计算（免中间税费 / 自选步数）', 'Multi-Step Production (Tax-Free Intermediates)')} <span id="mwi-profit2-multiStepCountBadge" class="badge ms-1" style="background: #804600; color: #ffd54f; font-size: 0.78em;">0</span></span>
+                            <span style="font-size: 0.8em; color: #ffd54f;">▼</span>
+                        </label>
+                        <div class="collapse mt-2" id="mwi-profit2-multiStepCollapse">
+                            <div style="font-size: 0.8em; color: #c4b5a5; margin-bottom: 8px; border-top: 1px dashed rgba(128, 70, 0, 0.4); padding-top: 6px;">
+                                ${t('选择指定物品并设定要自行生产的步数（默认 2 步，支持同物品添加不同步数对比），各步骤自动应用对应技能的当前配装或装配模拟：', 'Pick items and choose how many steps to self-craft (default 2 steps; same item can be added with different step counts to compare). Each step uses its own skill loadout/buffs:')}
+                            </div>
+                            <div style="display: flex; gap: 6px; align-items: flex-end; flex-wrap: wrap; margin-bottom: 6px;">
+                                <div style="flex: 2; min-width: 150px; position: relative;">
+                                    <div style="font-size: 0.8em; color: #ffca28; margin-bottom: 2px;">${t('目标物品', 'Target Item')}</div>
+                                    <div class="input-group input-group-sm">
+                                        <input type="text" class="form-control form-control-sm" id="mwi-profit2-multiStepItemInput" placeholder="${t('输入关键词即时搜索（如：究极 咖啡）...', 'Type to search (e.g. Ultra Coffee)...')}" autocomplete="off" style="background: #2b1a0a; color: #f1e4d3; border: 1px solid #804600;">
+                                        <button class="btn btn-outline-secondary" type="button" id="mwi-profit2-clearMultiStepItemBtn" title="${t('清空', 'Clear')}" style="padding: 0 8px; border-color: #804600; color: #ffca28;">&times;</button>
+                                    </div>
+                                    <div id="mwi-profit2-multiStepDropdown" style="display: none; position: absolute; top: calc(100% + 2px); left: 0; right: 0; z-index: 1060; max-height: 220px; overflow-y: auto; background: #1e130b; border: 1px solid #e67e22; border-radius: 4px; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.85);"></div>
+                                </div>
+                                <div style="flex: 1.1; min-width: 115px;">
+                                    <div style="font-size: 0.8em; color: #ffca28; margin-bottom: 2px;">${t('展开范围', 'Scope')}</div>
+                                    <select class="form-select form-select-sm" id="mwi-profit2-multiStepScopeSelect" style="background: #2b1a0a; color: #f1e4d3; border: 1px solid #804600;">
+                                        <option value="upgrade_only">${t('仅升级链', 'Upgrade Only')}</option>
+                                        <option value="with_materials">${t('含可制造材料', 'With Materials')}</option>
+                                    </select>
+                                </div>
+                                <div style="flex: 1; min-width: 95px;">
+                                    <div style="font-size: 0.8em; color: #ffca28; margin-bottom: 2px;">${t('生产步数', 'Steps')}</div>
+                                    <select class="form-select form-select-sm" id="mwi-profit2-multiStepStepsSelect" style="background: #2b1a0a; color: #f1e4d3; border: 1px solid #804600;">
+                                        <option value="2">2 ${t('步', 'Steps')}</option>
+                                    </select>
+                                </div>
+                                <div>
+                                    <button class="btn btn-sm" type="button" id="mwi-profit2-addMultiStepBtn" style="background: linear-gradient(135deg, #e67e22, #d35400); color: #fff; font-weight: bold; border: none; height: 31px; padding: 0 12px; border-radius: 4px;">${t('添加', 'Add')}</button>
+                                </div>
+                            </div>
+                            <div class="form-check mb-1" style="font-size: 0.8em;">
+                                <input class="form-check-input" type="checkbox" id="mwi-profit2-multiStepAutoOptCheck" style="accent-color: #e67e22;">
+                                <label class="form-check-label" for="mwi-profit2-multiStepAutoOptCheck" style="color: #81ecec; cursor: pointer;">🤖 ${t('自动最优推荐（在所选步数内自动对比：全自产 / 直接市场买 / 某步市场买，推荐日利润最高方案）', 'Auto-Recommend Optimal Plan (auto-compare self-craft vs market buy per step for max daily profit)')}</label>
+                            </div>
+                            <div id="mwi-profit2-multiStepAddPreview" style="font-size: 0.78em; color: #81ecec; margin-bottom: 8px; min-height: 16px;"></div>
+                            <div id="mwi-profit2-multiStepItemsList" style="max-height: 220px; overflow-y: auto; background: #27180d; border: 1px solid #804600; border-radius: 4px; padding: 6px;">
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- 6. 自定义价格 -->
                     <div class="p-3 rounded" style="background: #20140a; border: 1px solid #804600;">
                         <div class="fw-bold mb-2 pb-1" style="color: #ffb74d; border-bottom: 1px dashed rgba(128, 70, 0, 0.4); font-size: 0.95em;">
                             🏷️ ${t('自定义价格', 'Custom Prices')}
@@ -6231,6 +7248,439 @@
             });
           };
           renderCustomPrices();
+          if (globals.isZHInGameSetting) {
+            syncGameTranslations();
+          }
+
+          // --- 多步生产计算配置逻辑 ---
+          let tempMultiStepItems = (globals.profitSettings.multiStepItems || []).map(item => ({
+            ...item,
+            buyFromMarket: Array.isArray(item.buyFromMarket) ? [...item.buyFromMarket] : []
+          }));
+          const expandedMultiStepNodePanels = new Set();
+          const eligibleActions = getMultiStepEligibleActions();
+          const multiStepDisplayToAction = new Map();
+          const multiStepCatalog = [];
+          for (const act of eligibleActions) {
+            const outHrid = act.outputItems?.[0]?.itemHrid;
+            const itemName = outHrid ? getItemName(outHrid) : getActionName(act.hrid);
+            const enItemName = outHrid ? globals.initClientData_itemDetailMap?.[outHrid]?.name || '' : act.name || '';
+            const skillName = getActionTypeDisplayName(getSkillKeyFromActionType(act.type));
+            const label = `${itemName} (${skillName})`;
+            multiStepDisplayToAction.set(label, act.hrid);
+            if (itemName && !multiStepDisplayToAction.has(itemName)) multiStepDisplayToAction.set(itemName, act.hrid);
+            if (enItemName && !multiStepDisplayToAction.has(enItemName)) multiStepDisplayToAction.set(enItemName, act.hrid);
+            multiStepCatalog.push({
+              actionHrid: act.hrid,
+              itemName,
+              enItemName,
+              skillName,
+              label,
+              lowerName: itemName.toLowerCase(),
+              lowerEn: enItemName.toLowerCase(),
+              searchText: `${itemName} ${enItemName} ${skillName}`.toLowerCase()
+            });
+          }
+          const escapeDropdownHtml = str => String(str || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+          const highlightTokens = (text, tokens) => {
+            const safe = escapeDropdownHtml(text);
+            if (!tokens || tokens.length === 0) return safe;
+            const escapedTokens = tokens.filter(Boolean).map(tk => escapeDropdownHtml(tk).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+            if (escapedTokens.length === 0) return safe;
+            const re = new RegExp(`(${escapedTokens.join('|')})`, 'gi');
+            return safe.replace(re, '<mark style="background: rgba(230, 126, 34, 0.35); color: #ffd54f; padding: 0;">$1</mark>');
+          };
+          const resolveMultiStepInputActionHrid = rawVal => {
+            const val = (rawVal || '').trim();
+            if (!val) return null;
+            if (multiStepDisplayToAction.has(val)) return multiStepDisplayToAction.get(val);
+            const lower = val.toLowerCase();
+            for (const [k, hrid] of multiStepDisplayToAction.entries()) {
+              if (k.toLowerCase() === lower) return hrid;
+            }
+            return null;
+          };
+          const buildStepOptionsHtml = (actionHrid, scope, selectedSteps) => {
+            const maxSteps = Math.max(1, getMaxStepsForAction(actionHrid, scope));
+            if (maxSteps < 2) {
+              return `<option value="1" selected>1 ${t('步 (当前范围无上游)', 'Step (No upstream)')}</option>`;
+            }
+            const targetVal = selectedSteps === 0 || selectedSteps > maxSteps ? maxSteps : Math.max(2, selectedSteps || 2);
+            const opts = [];
+            for (let s = 2; s <= maxSteps; s++) {
+              const isAll = s === maxSteps;
+              const suffix = isAll ? ` (${t('全部', 'All')})` : '';
+              const isSel = selectedSteps === 0 && isAll || selectedSteps !== 0 && s === targetVal;
+              opts.push(`<option value="${isAll && selectedSteps === 0 ? 0 : s}"${isSel ? ' selected' : ''}>${s} ${t('步', 'Steps')}${suffix}</option>`);
+            }
+            return opts.join('');
+          };
+          let lastMultiStepAddActionHrid = null;
+          const refreshAddBarOptions = (autoPickDefaultScope = false) => {
+            const itemInput = getProfit2ElementById('multiStepItemInput');
+            const scopeSel = getProfit2ElementById('multiStepScopeSelect');
+            const stepsSel = getProfit2ElementById('multiStepStepsSelect');
+            const previewEl = getProfit2ElementById('multiStepAddPreview');
+            if (!itemInput || !scopeSel || !stepsSel || !previewEl) return;
+            const actionHrid = resolveMultiStepInputActionHrid(itemInput.value);
+            if (!actionHrid) {
+              lastMultiStepAddActionHrid = null;
+              stepsSel.innerHTML = `<option value="2">2 ${t('步', 'Steps')}</option>`;
+              previewEl.textContent = '';
+              return;
+            }
+            const actionChanged = actionHrid !== lastMultiStepAddActionHrid;
+            lastMultiStepAddActionHrid = actionHrid;
+            const shouldResetDefaults = autoPickDefaultScope && actionChanged;
+            const maxUpgrade = getMaxStepsForAction(actionHrid, 'upgrade_only');
+            if (shouldResetDefaults) {
+              scopeSel.value = getDefaultScopeForAction(actionHrid);
+            } else if (scopeSel.value === 'upgrade_only' && maxUpgrade < 2) {
+              scopeSel.value = 'with_materials';
+            }
+            const upgradeOpt = scopeSel.querySelector('option[value="upgrade_only"]');
+            if (upgradeOpt) upgradeOpt.disabled = maxUpgrade < 2;
+            const scope = scopeSel.value;
+            const prevSteps = parseInt(stepsSel.value, 10);
+            const desiredSteps = shouldResetDefaults ? 2 : isNaN(prevSteps) ? 2 : prevSteps;
+            stepsSel.innerHTML = buildStepOptionsHtml(actionHrid, scope, desiredSteps);
+            const chosenSteps = parseInt(stepsSel.value, 10) || 2;
+            previewEl.textContent = `📌 ${getStepChainPreview(actionHrid, chosenSteps, scope)}`;
+          };
+          const renderNodeTreeHtml = (nodes, configId, level = 0) => {
+            if (!Array.isArray(nodes) || nodes.length === 0) {
+              return `<div style="color: #888; font-size: 0.78em; padding: 4px 6px;">${t('当前步数下无额外中间品节点', 'No intermediate nodes under current steps')}</div>`;
+            }
+            return nodes.map(node => {
+              const checked = !node.isBuyFromMarket && !node.isBlockedByAncestor;
+              const relTag = node.relation === 'upgrade' ? `<span style="color: #ffd54f;">[${t('升级', 'Upg')}]</span>` : node.relation === 'upgrade+input' ? `<span style="color: #ffd54f;">[${t('升级+料', 'Upg+Mat')}]</span>` : `<span style="color: #a29bfe;">[${t('原料', 'Mat')}]</span>`;
+              const statusTxt = node.isBlockedByAncestor ? `<span style="color: #888;">(${t('上游已买', 'Parent bought')})</span>` : node.isBuyFromMarket ? `<span style="color: #ff7675;">(${t('市场购买', 'Buy')})</span>` : `<span style="color: #55efc4;">(${t('自产', 'Craft')})</span>`;
+              const indent = level * 14;
+              return `
+                        <div style="margin-left: ${indent}px; padding: 2px 0; font-size: 0.8em; opacity: ${node.isBlockedByAncestor ? '0.5' : '1'};">
+                            <label style="display: flex; align-items: center; gap: 5px; cursor: ${node.isBlockedByAncestor ? 'default' : 'pointer'}; margin: 0;">
+                                <input type="checkbox" class="form-check-input ms-node-toggle" data-config-id="${configId}" data-item-hrid="${node.itemHrid}" ${checked ? 'checked' : ''} ${node.isBlockedByAncestor ? 'disabled' : ''} style="accent-color: #e67e22; margin-top: 0;">
+                                ${relTag}
+                                <span style="color: #f1e4d3;">${node.name}</span>
+                                <span style="color: #aaa; font-size: 0.9em;">(${node.skillName} · ${t(`第${node.depth}步`, `S${node.depth}`)})</span>
+                                ${statusTxt}
+                            </label>
+                        </div>
+                        ${node.children && node.children.length > 0 ? renderNodeTreeHtml(node.children, configId, level + 1) : ''}
+                    `;
+            }).join('');
+          };
+          const renderMultiStepItems = () => {
+            const listEl = getProfit2ElementById('multiStepItemsList');
+            const badgeEl = getProfit2ElementById('multiStepCountBadge');
+            if (badgeEl) badgeEl.textContent = String(tempMultiStepItems.length);
+            if (!listEl) return;
+            if (tempMultiStepItems.length === 0) {
+              listEl.innerHTML = `<div style="text-align: center; color: #888; padding: 10px; font-size: 0.84em;">${t('暂未添加多步生产物品，请在上方搜索并选择步数添加', 'No multi-step items added yet. Search and add above.')}</div>`;
+              return;
+            }
+            listEl.innerHTML = `<div style="display: flex; flex-direction: column; gap: 6px;">` + tempMultiStepItems.map(cfg => {
+              const act = globals.initClientData_actionDetailMap?.[cfg.actionHrid];
+              const outHrid = act?.outputItems?.[0]?.itemHrid;
+              const itemName = outHrid ? getItemName(outHrid) : getActionName(cfg.actionHrid);
+              const skillName = act ? getActionTypeDisplayName(getSkillKeyFromActionType(act.type)) : '';
+              const maxUpgrade = getMaxStepsForAction(cfg.actionHrid, 'upgrade_only');
+              const preview = getStepChainPreview(cfg.actionHrid, cfg.steps, cfg.scope);
+              const buyCount = cfg.buyFromMarket?.length || 0;
+              const isAuto = cfg.autoOptimize === true;
+              const isExpanded = !isAuto && expandedMultiStepNodePanels.has(cfg.id);
+              const tree = isExpanded ? buildMultiStepRecipeTree(cfg.actionHrid, cfg) : null;
+              let autoSummaryHtml = '';
+              if (isAuto && globals.freshnessMarketJson?.market) {
+                try {
+                  const optRes = calculateMultiStepProfit(cfg, globals.freshnessMarketJson);
+                  if (optRes) {
+                    if (optRes.recommendationType === 'single_step') {
+                      const gain = optRes.profitVsFullCraftPerDay;
+                      autoSummaryHtml = `<div style="font-size: 0.8em; color: #55efc4; margin-top: 2px;">🤖 ${t('推荐：直接市场买前置（单步最优）', 'Optimal: Buy intermediates (1-Step)')}${gain > 0 ? ` (${t('比全自产', 'vs Full')} +${formatNumber(gain)}/${t('天', 'd')})` : ''}</div>`;
+                    } else if (optRes.recommendationType === 'full_craft') {
+                      const gain = optRes.profitVsSingleStepPerDay;
+                      autoSummaryHtml = `<div style="font-size: 0.8em; color: #55efc4; margin-top: 2px;">🤖 ${t(`推荐：全部 ${optRes.actualStepCount} 步自产最优`, `Optimal: Full ${optRes.actualStepCount}-step craft`)}${gain > 0 ? ` (${t('比单步', 'vs 1-Step')} +${formatNumber(gain)}/${t('天', 'd')})` : ''}</div>`;
+                    } else {
+                      const buyNames = (optRes.recommendedBuyItems || []).map(x => x.name).slice(0, 3).join('、');
+                      const moreTxt = (optRes.recommendedBuyItems?.length || 0) > 3 ? t(` 等${optRes.recommendedBuyItems.length}项`, ` +${optRes.recommendedBuyItems.length - 3}`) : '';
+                      autoSummaryHtml = `<div style="font-size: 0.8em; color: #55efc4; margin-top: 2px;">🤖 ${t(`推荐：混合最优（自产 ${optRes.actualStepCount} 步，市场买: ${buyNames}${moreTxt}）`, `Optimal: Hybrid (${optRes.actualStepCount} steps, buy: ${buyNames}${moreTxt})`)}</div>`;
+                    }
+                  }
+                } catch (e) {}
+              }
+              return `
+                        <div class="p-2 rounded" style="background: #20140a; border: 1px solid ${isAuto ? 'rgba(85, 239, 196, 0.55)' : 'rgba(128, 70, 0, 0.45)'}; font-size: 0.84em;">
+                            <div style="display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap;">
+                                <div style="display: flex; align-items: center; gap: 6px; flex: 1; min-width: 120px;">
+                                    <span style="color: #ffd54f; font-weight: bold;">${itemName}</span>
+                                    ${skillName ? `<span class="badge" style="background: #4e2f12; color: #f1e4d3; font-weight: normal; font-size: 0.78em;">${skillName}</span>` : ''}
+                                </div>
+                                <div style="display: flex; align-items: center; gap: 5px; flex-wrap: wrap;">
+                                    <label style="display: inline-flex; align-items: center; gap: 3px; margin: 0; cursor: pointer; font-size: 0.82em; color: ${isAuto ? '#55efc4' : '#bbb'};" title="${t('勾选后自动在当前步数范围内寻找日利润最高的自产/市场购买组合', 'Auto-find highest profit/day mix of craft vs buy within selected steps')}">
+                                        <input type="checkbox" class="form-check-input ms-item-auto-opt" data-config-id="${cfg.id}" ${isAuto ? 'checked' : ''} style="accent-color: #00b894; margin-top: 0;">
+                                        <span>🤖 ${t('自动推荐', 'Auto')}</span>
+                                    </label>
+                                    <select class="form-select form-select-sm ms-item-scope" data-config-id="${cfg.id}" style="width: auto; font-size: 0.82em; padding: 1px 22px 1px 6px; background: #2b1a0a; color: #f1e4d3; border: 1px solid #804600;">
+                                        <option value="upgrade_only"${cfg.scope === 'upgrade_only' ? ' selected' : ''}${maxUpgrade < 2 ? ' disabled' : ''}>${t('仅升级链', 'Upgrade')}</option>
+                                        <option value="with_materials"${cfg.scope === 'with_materials' ? ' selected' : ''}>${t('含材料', 'Materials')}</option>
+                                    </select>
+                                    <select class="form-select form-select-sm ms-item-steps" data-config-id="${cfg.id}" style="width: auto; font-size: 0.82em; padding: 1px 22px 1px 6px; background: #2b1a0a; color: #81ecec; border: 1px solid #804600; font-weight: bold;">
+                                        ${buildStepOptionsHtml(cfg.actionHrid, cfg.scope, cfg.steps)}
+                                    </select>
+                                    ${!isAuto ? `
+                                        <button type="button" class="btn btn-sm ms-toggle-nodes-btn" data-config-id="${cfg.id}" style="background: rgba(129, 236, 236, 0.12); border: 1px solid #487eb0; color: #81ecec; font-size: 11px; padding: 1px 6px; border-radius: 3px;">
+                                            ${t('节点', 'Nodes')}${buyCount > 0 ? `(${buyCount})` : ''} ${isExpanded ? '▲' : '▼'}
+                                        </button>
+                                    ` : ''}
+                                    <button type="button" class="btn btn-sm ms-remove-item-btn" data-config-id="${cfg.id}" style="background: rgba(192, 57, 43, 0.2); border: 1px solid #c0392b; color: #ff7675; font-size: 11px; padding: 1px 6px; border-radius: 3px;">${t('删除', 'Del')}</button>
+                                </div>
+                            </div>
+                            <div style="font-size: 0.82em; color: #c4b5a5; margin-top: 3px;">
+                                ${preview}${!isAuto && buyCount > 0 ? ` <span style="color: #ff7675;">| ${t(`已设 ${buyCount} 项市场买`, `${buyCount} bought`)}</span>` : ''}
+                            </div>
+                            ${autoSummaryHtml}
+                            ${isExpanded ? `<div class="mt-2 pt-1" style="border-top: 1px dashed rgba(128, 70, 0, 0.4);">${renderNodeTreeHtml(tree?.children || [], cfg.id)}</div>` : ''}
+                        </div>
+                    `;
+            }).join('') + `</div>`;
+            listEl.querySelectorAll('.ms-item-auto-opt').forEach(chk => {
+              chk.addEventListener('change', ev => {
+                const id = ev.currentTarget.dataset.configId;
+                const item = tempMultiStepItems.find(x => x.id === id);
+                if (!item) return;
+                item.autoOptimize = ev.currentTarget.checked;
+                if (item.autoOptimize) expandedMultiStepNodePanels.delete(id);
+                renderMultiStepItems();
+              });
+            });
+            listEl.querySelectorAll('.ms-item-scope').forEach(sel => {
+              sel.addEventListener('change', ev => {
+                const id = ev.currentTarget.dataset.configId;
+                const item = tempMultiStepItems.find(x => x.id === id);
+                if (!item) return;
+                item.scope = ev.currentTarget.value;
+                const maxS = getMaxStepsForAction(item.actionHrid, item.scope);
+                if (item.steps > maxS) item.steps = Math.max(2, maxS);
+                item.buyFromMarket = [];
+                renderMultiStepItems();
+              });
+            });
+            listEl.querySelectorAll('.ms-item-steps').forEach(sel => {
+              sel.addEventListener('change', ev => {
+                const id = ev.currentTarget.dataset.configId;
+                const item = tempMultiStepItems.find(x => x.id === id);
+                if (!item) return;
+                const val = parseInt(ev.currentTarget.value, 10);
+                item.steps = isNaN(val) ? 2 : val;
+                item.buyFromMarket = [];
+                renderMultiStepItems();
+              });
+            });
+            listEl.querySelectorAll('.ms-toggle-nodes-btn').forEach(btn => {
+              btn.addEventListener('click', ev => {
+                const id = ev.currentTarget.dataset.configId;
+                if (expandedMultiStepNodePanels.has(id)) expandedMultiStepNodePanels.delete(id);else expandedMultiStepNodePanels.add(id);
+                renderMultiStepItems();
+              });
+            });
+            listEl.querySelectorAll('.ms-remove-item-btn').forEach(btn => {
+              btn.addEventListener('click', ev => {
+                const id = ev.currentTarget.dataset.configId;
+                tempMultiStepItems = tempMultiStepItems.filter(x => x.id !== id);
+                expandedMultiStepNodePanels.delete(id);
+                renderMultiStepItems();
+              });
+            });
+            listEl.querySelectorAll('.ms-node-toggle').forEach(chk => {
+              chk.addEventListener('change', ev => {
+                const id = ev.currentTarget.dataset.configId;
+                const itemHrid = ev.currentTarget.dataset.itemHrid;
+                const item = tempMultiStepItems.find(x => x.id === id);
+                if (!item || !itemHrid) return;
+                const set = new Set(item.buyFromMarket || []);
+                if (ev.currentTarget.checked) set.delete(itemHrid);else set.add(itemHrid);
+                item.buyFromMarket = [...set];
+                renderMultiStepItems();
+              });
+            });
+          };
+          const msItemInput = getProfit2ElementById('multiStepItemInput');
+          const msDropdownEl = getProfit2ElementById('multiStepDropdown');
+          const msScopeSelect = getProfit2ElementById('multiStepScopeSelect');
+          const msStepsSelect = getProfit2ElementById('multiStepStepsSelect');
+          let msDropdownMatches = [];
+          let msActiveIdx = -1;
+          const hideMultiStepDropdown = () => {
+            if (msDropdownEl) msDropdownEl.style.display = 'none';
+            msActiveIdx = -1;
+          };
+          const selectMultiStepCatalogItem = entry => {
+            if (!entry || !msItemInput) return;
+            msItemInput.value = entry.label;
+            hideMultiStepDropdown();
+            refreshAddBarOptions(true);
+          };
+          const updateDropdownActiveStyle = () => {
+            if (!msDropdownEl) return;
+            const rows = msDropdownEl.querySelectorAll('.ms-dd-item');
+            rows.forEach((row, idx) => {
+              const active = idx === msActiveIdx;
+              row.style.background = active ? '#4e2f12' : 'transparent';
+              if (active && typeof row.scrollIntoView === 'function') {
+                row.scrollIntoView({
+                  block: 'nearest'
+                });
+              }
+            });
+          };
+          const renderMultiStepDropdown = queryStr => {
+            if (!msDropdownEl) return;
+            const raw = (queryStr || '').trim();
+            const tokens = raw ? raw.toLowerCase().split(/\s+/).filter(Boolean) : [];
+            let matches;
+            if (tokens.length === 0) {
+              matches = multiStepCatalog.slice(0, 40);
+            } else {
+              const startsWithMatches = [];
+              const containsMatches = [];
+              for (const entry of multiStepCatalog) {
+                if (!tokens.every(tk => entry.searchText.includes(tk))) continue;
+                if (entry.lowerName.startsWith(tokens[0]) || entry.lowerEn.startsWith(tokens[0])) {
+                  startsWithMatches.push(entry);
+                } else {
+                  containsMatches.push(entry);
+                }
+              }
+              matches = [...startsWithMatches, ...containsMatches].slice(0, 50);
+            }
+            msDropdownMatches = matches;
+            msActiveIdx = matches.length > 0 ? 0 : -1;
+            if (matches.length === 0) {
+              msDropdownEl.innerHTML = `<div style="padding: 8px 10px; color: #999; font-size: 0.8em; text-align: center;">${t('未找到匹配的可多步生产物品', 'No matching multi-step items')}</div>`;
+            } else {
+              const hintRow = tokens.length === 0 ? `<div style="padding: 4px 8px; color: #aaa; font-size: 0.74em; border-bottom: 1px dashed rgba(128, 70, 0, 0.4);">${t('输入关键词实时筛选（支持空格分词，如“究极 咖啡”）', 'Type keywords to filter (space-separated supported)')}</div>` : '';
+              msDropdownEl.innerHTML = hintRow + matches.map((entry, idx) => `
+                        <div class="ms-dd-item" data-idx="${idx}" style="padding: 5px 8px; cursor: pointer; display: flex; justify-content: space-between; align-items: center; gap: 6px; font-size: 0.82em; border-bottom: 1px solid rgba(128, 70, 0, 0.22); background: ${idx === 0 ? '#4e2f12' : 'transparent'};">
+                            <span style="color: #f1e4d3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${highlightTokens(entry.itemName, tokens)}</span>
+                            <span style="color: #ffb74d; font-size: 0.86em; white-space: nowrap; flex-shrink: 0;">${highlightTokens(entry.skillName, tokens)}</span>
+                        </div>
+                    `).join('');
+              msDropdownEl.querySelectorAll('.ms-dd-item').forEach(row => {
+                row.addEventListener('mouseenter', ev => {
+                  msActiveIdx = parseInt(ev.currentTarget.dataset.idx, 10);
+                  updateDropdownActiveStyle();
+                });
+                row.addEventListener('mousedown', ev => {
+                  ev.preventDefault();
+                  const idx = parseInt(ev.currentTarget.dataset.idx, 10);
+                  if (msDropdownMatches[idx]) {
+                    selectMultiStepCatalogItem(msDropdownMatches[idx]);
+                  }
+                });
+              });
+            }
+            msDropdownEl.style.display = 'block';
+          };
+          msItemInput?.addEventListener('focus', () => {
+            renderMultiStepDropdown(msItemInput.value);
+          });
+          msItemInput?.addEventListener('click', () => {
+            renderMultiStepDropdown(msItemInput.value);
+          });
+          msItemInput?.addEventListener('input', () => {
+            renderMultiStepDropdown(msItemInput.value);
+            refreshAddBarOptions(true);
+          });
+          msItemInput?.addEventListener('compositionend', () => {
+            renderMultiStepDropdown(msItemInput.value);
+            refreshAddBarOptions(true);
+          });
+          msItemInput?.addEventListener('keydown', ev => {
+            if (!msDropdownEl || msDropdownEl.style.display === 'none') {
+              if (ev.key === 'ArrowDown') {
+                ev.preventDefault();
+                renderMultiStepDropdown(msItemInput.value);
+              }
+              return;
+            }
+            if (ev.key === 'ArrowDown') {
+              ev.preventDefault();
+              if (msDropdownMatches.length > 0) {
+                msActiveIdx = (msActiveIdx + 1) % msDropdownMatches.length;
+                updateDropdownActiveStyle();
+              }
+            } else if (ev.key === 'ArrowUp') {
+              ev.preventDefault();
+              if (msDropdownMatches.length > 0) {
+                msActiveIdx = (msActiveIdx - 1 + msDropdownMatches.length) % msDropdownMatches.length;
+                updateDropdownActiveStyle();
+              }
+            } else if (ev.key === 'Enter') {
+              if (msDropdownMatches.length > 0) {
+                ev.preventDefault();
+                const pickIdx = msActiveIdx >= 0 ? msActiveIdx : 0;
+                selectMultiStepCatalogItem(msDropdownMatches[pickIdx]);
+              }
+            } else if (ev.key === 'Escape') {
+              ev.preventDefault();
+              hideMultiStepDropdown();
+            }
+          });
+          msItemInput?.addEventListener('blur', () => {
+            setTimeout(hideMultiStepDropdown, 120);
+          });
+          msScopeSelect?.addEventListener('change', () => refreshAddBarOptions(false));
+          msStepsSelect?.addEventListener('change', () => {
+            const actionHrid = resolveMultiStepInputActionHrid(msItemInput?.value);
+            const previewEl = getProfit2ElementById('multiStepAddPreview');
+            if (actionHrid && previewEl) {
+              const s = parseInt(msStepsSelect.value, 10) || 2;
+              previewEl.textContent = `📌 ${getStepChainPreview(actionHrid, s, msScopeSelect?.value || 'upgrade_only')}`;
+            }
+          });
+          getProfit2ElementById('clearMultiStepItemBtn')?.addEventListener('click', () => {
+            if (msItemInput) {
+              msItemInput.value = '';
+              msItemInput.focus();
+              renderMultiStepDropdown('');
+            }
+            refreshAddBarOptions(true);
+          });
+          getProfit2ElementById('addMultiStepBtn')?.addEventListener('click', () => {
+            const actionHrid = resolveMultiStepInputActionHrid(msItemInput?.value);
+            if (!actionHrid) {
+              alert(t('请从下拉列表中选择有效的可多步生产物品', 'Please select a valid multi-step producible item'));
+              return;
+            }
+            const scope = msScopeSelect?.value === 'with_materials' ? 'with_materials' : 'upgrade_only';
+            const steps = parseInt(msStepsSelect?.value, 10);
+            const finalSteps = isNaN(steps) ? 2 : steps;
+            const autoOptimize = getProfit2ElementById('multiStepAutoOptCheck')?.checked === true;
+            const isDup = tempMultiStepItems.some(x => x.actionHrid === actionHrid && x.scope === scope && x.steps === finalSteps && Boolean(x.autoOptimize) === autoOptimize && (x.buyFromMarket?.length || 0) === 0);
+            if (isDup) {
+              alert(t('已存在相同的物品与步数方案，可更改步数、范围或自动推荐选项后再添加对比', 'Same item and plan already exists. Change steps, scope, or auto-recommend to compare.'));
+              return;
+            }
+            tempMultiStepItems.push({
+              id: `ms_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+              actionHrid,
+              scope,
+              steps: finalSteps,
+              buyFromMarket: [],
+              autoOptimize
+            });
+
+            // 首次添加时自动勾选「多步生产」面板分组显示
+            const msCatCheck = getProfit2ElementById('multi_stepCheck');
+            if (msCatCheck && !msCatCheck.checked) {
+              msCatCheck.checked = true;
+            }
+            if (msItemInput) msItemInput.value = '';
+            refreshAddBarOptions(true);
+            renderMultiStepItems();
+          });
+          renderMultiStepItems();
           const itemNamesList = getProfit2ElementById('itemNamesList');
           if (itemNamesList && globals.initClientData_itemDetailMap) {
             const options = [];
@@ -6448,7 +7898,8 @@
               actionCategories: actionCategories,
               customPrices: tempCustomPrices,
               subCategories: subCategories,
-              actionTypeLoadoutMap: actionTypeLoadoutMap
+              actionTypeLoadoutMap: actionTypeLoadoutMap,
+              multiStepItems: tempMultiStepItems
             };
             globals.profitSettings = saveSettingsForCharacter(settings, globals.characterId);
             if (globals.freshnessMarketJson?.invalidateCustomPrices) {
@@ -6838,12 +8289,12 @@
         newPanel.setAttribute('hidden', 'true');
         newPanel.innerHTML = `
             <div class="Inventory_inventory__17CH2 mwi-profit2-content" data-dirty="true">
-            <h1 class="HousePanel_title__2fQ1U" style="position: relative; width: fit-content; margin: 4px auto 8px; font-size: 18px; font-weight: 600;">
+            <h1 class="HousePanel_title__172VL" style="position: relative; width: fit-content; margin: 4px auto 8px; font-size: 18px; font-weight: 600;">
                 <div>${t('收益2 · 生产收益详情', 'Profit 2 · Production Profit Details')}</div>
-                <div class="HousePanel_guideTooltipContainer__1lAt1" style="position: absolute; left: 100%; top: 0; margin-top: 1px; margin-left: 12px; display: flex; align-items: center;">
+                <div class="HousePanel_guideTooltipContainer__Ermky" style="position: absolute; left: 100%; top: 0; margin-top: 1px; margin-left: 12px; display: flex; align-items: center;">
                     <div class="GuideTooltip_guideTooltip__1tVq-" id="mwi-profit2-profitSettingsBtn" style="cursor: pointer" title="${t('收益2设置', 'Profit 2 Settings')}">
                         <svg role="img" aria-label="Guide" class="Icon_icon__2LtL_" width="100%" height="100%">
-                            <use href="${getMiscSpriteUrl('settings')}"></use>
+                            <use data-mwi-profit2-icon="1" href="${getMiscSpriteUrl('settings')}"></use>
                         </svg>
                     </div>
                     <div class="GuideTooltip_guideTooltip__1tVq-" id="mwi-profit2-profitDonateBtn" style="cursor: pointer; margin-left: 6px; display: flex; align-items: center;" title="${t('赞助支持', 'Donate & Support')}">
@@ -6871,6 +8322,9 @@
         injectedAny = true;
         setupTabSwitching(newTabButton, newPanel, tabPanelsContainer, container);
         if (!initialized) {
+          ensurePageBridge();
+          syncGameAssets();
+          syncGameTranslations();
           createTooltip();
           setupClickActions();
           initSettingsPanel();
@@ -6987,6 +8441,7 @@
         globals.profitSettings = { ...globals.profitSettings, enableTaskSpeed: enabled };
       });
       document.addEventListener('click', e => {
+        if (!e.target || typeof e.target.closest !== 'function') return;
         const scrollButton = e.target.closest('[data-mwi-profit2-scroll]');
         if (scrollButton?.closest('.mwi-profit2-content')) {
           const key = scrollButton.dataset.mwiProfit2Scroll;
@@ -7039,7 +8494,7 @@
         }
         if (!data) return;
         try {
-          if (data?.actionHrid && getMwiObj()?.game?.handleGoToAction) {
+          if (data?.actionHrid) {
             let cleanHrid = data.actionHrid.split('#')[0].split('?')[0];
             let targetItemHrid = null;
             if (cleanHrid.startsWith('/actions/alchemy/')) {
@@ -7054,8 +8509,12 @@
                 cleanHrid = '/actions/alchemy/unrefine';
               }
             }
-            getMwiObj().game.handleGoToAction(cleanHrid);
-            if (targetItemHrid) {
+            const jumped = goToGameAction(cleanHrid);
+            if (jumped) {
+              const tooltipEl = getProfit2ElementById('profit-tooltip');
+              if (tooltipEl) tooltipEl.style.display = 'none';
+            }
+            if (jumped && targetItemHrid) {
               setTimeout(() => {
                 try {
                   const itemKey = targetItemHrid.replace('/items/', '');
@@ -7114,6 +8573,17 @@
     }
     function refreshProfitPanel(force = false) {
       if (!globals.freshnessMarketJson?.market) return;
+      if (!isSpritesSynced()) {
+        if (syncGameAssets()) {
+          force = true;
+        }
+      }
+      if (globals.isZHInGameSetting && !isTranslationsSynced()) {
+        if (syncGameTranslations()) {
+          clearProfitCalculationCache();
+          force = true;
+        }
+      }
       const inventoryPanels = document.querySelectorAll('.Inventory_inventory__17CH2.mwi-profit2-content');
       if (inventoryPanels.length === 0) return;
       const hasMarketUpdate = globals.hasMarketItemUpdate;
@@ -7328,7 +8798,7 @@
     }
     const WS_TYPE_REGEX = /^\s*\{\s*"type"\s*:\s*"([^"]+)"/;
     const IGNORED_WS_TYPES = new Set(['pong', 'ping', 'chat_message_received', 'battle_updated', 'new_battle', 'battle_ended', 'combat_unit_updated', 'info', 'error', 'warning', 'online_count', 'party_updated', 'find_party_updated', 'guild_chat_message_received', 'whisper_message_received', 'actions_updated']);
-    const HANDLED_WS_TYPES = new Set(['init_character_data', 'init_client_data', 'market_item_order_books_updated', 'loot_log_updated', 'skills_updated', 'community_buffs_updated', 'consumable_buffs_updated', 'action_type_drink_slots_updated', 'drink_slots_updated', 'equipment_buffs_updated', 'house_rooms_updated', 'achievements_updated', 'personal_buffs_updated', 'moo_pass_buffs_updated', 'guild_buffs_updated', 'character_stats_updated', 'quests_updated', 'action_completed']);
+    const HANDLED_WS_TYPES = new Set(['init_character_data', 'init_client_data', 'market_item_order_books_updated', 'loot_log_updated', 'skills_updated', 'community_buffs_updated', 'consumable_buffs_updated', 'action_type_drink_slots_updated', 'action_type_consumable_slots_updated', 'drink_slots_updated', 'equipment_buffs_updated', 'talismans_updated', 'loadouts_updated', 'house_rooms_updated', 'achievement_buffs_updated', 'personal_buffs_updated', 'moo_pass_buffs_updated', 'guild_buffs_updated', 'character_stats_updated', 'quests_updated', 'action_completed']);
 
     // 在执行耗时的 JSON.parse 前，极速过滤聊天、战斗心跳等高频无关 WS 大包
     function shouldParseWsMessage(message) {
@@ -7339,20 +8809,64 @@
         const msgType = match[1];
         if (IGNORED_WS_TYPES.has(msgType)) return false;
         if (HANDLED_WS_TYPES.has(msgType)) return true;
-        if (msgType.includes('loadout') || msgType.includes('preset') || msgType.includes('item') || msgType.includes('inventory') || msgType.includes('enhance') || msgType.includes('equipment') || msgType.includes('buff') || msgType.includes('drink') || msgType.includes('consumable') || msgType.includes('quest')) {
+        if (msgType.includes('loadout') || msgType.includes('preset') || msgType.includes('talisman') || msgType.includes('item') || msgType.includes('inventory') || msgType.includes('enhance') || msgType.includes('equipment') || msgType.includes('buff') || msgType.includes('drink') || msgType.includes('consumable') || msgType.includes('quest')) {
           return true;
         }
         return false;
       }
-      return message.includes('characterLoadout') || message.includes('actionPresetsMap') || message.includes('consumableActionTypeBuffsMap') || message.includes('actionTypeDrinkSlotsMap') || message.includes('endCharacterItems');
+      return message.includes('characterLoadout') || message.includes('actionPresetsMap') || message.includes('characterTalismans') || message.includes('endCharacterTalismans') || message.includes('talismanModifierDetailMap') || message.includes('consumableActionTypeBuffsMap') || message.includes('actionTypeDrinkSlotsMap') || message.includes('endCharacterItems');
+    }
+    function initCharacterTalismans(talismans) {
+      const map = new Map();
+      if (Array.isArray(talismans)) {
+        for (const t of talismans) {
+          if (t && t.id !== undefined) {
+            map.set(t.id, t);
+          }
+        }
+      } else if (talismans instanceof Map) {
+        for (const [k, v] of talismans.entries()) {
+          if (v && v.id !== undefined) map.set(v.id, v);else if (v) map.set(k, v);
+        }
+      } else if (talismans && typeof talismans === 'object') {
+        for (const v of Object.values(talismans)) {
+          if (v && v.id !== undefined) map.set(v.id, v);
+        }
+      }
+      globals.initCharacterData_characterTalismanMap = map;
+    }
+    function updateCharacterTalismans(endTalismans, deletedTalismanIds) {
+      const prev = globals.initCharacterData_characterTalismanMap;
+      const next = new Map(prev instanceof Map ? prev : []);
+      if (Array.isArray(deletedTalismanIds)) {
+        for (const id of deletedTalismanIds) {
+          next.delete(id);
+          next.delete(Number(id));
+          next.delete(String(id));
+        }
+      }
+      if (Array.isArray(endTalismans)) {
+        for (const t of endTalismans) {
+          if (t && t.id !== undefined) {
+            next.set(t.id, t);
+          }
+        }
+      }
+      globals.initCharacterData_characterTalismanMap = next;
     }
     function syncCharacterLoadouts(obj) {
       if (!obj) return;
       if (obj.characterLoadoutMap) {
-        globals.characterLoadoutMap = {
-          ...(globals.characterLoadoutMap || {}),
-          ...obj.characterLoadoutMap
-        };
+        if (obj.type === 'loadouts_updated' || obj.type === 'init_character_data') {
+          globals.characterLoadoutMap = {
+            ...obj.characterLoadoutMap
+          };
+        } else {
+          globals.characterLoadoutMap = {
+            ...(globals.characterLoadoutMap || {}),
+            ...obj.characterLoadoutMap
+          };
+        }
       }
       if (obj.actionPresetsMap) {
         globals.characterLoadoutMap = {
@@ -7378,6 +8892,14 @@
         if (obj.slotType === "wearableMap" || slotKey?.startsWith('/item_locations/')) {
           targetLoadout.wearableMap = targetLoadout.wearableMap || {};
           targetLoadout.wearableMap[slotKey] = slotValue;
+        } else if (obj.slotType === "talisman") {
+          targetLoadout.talismanIdMap = targetLoadout.talismanIdMap || {};
+          const parsedId = slotValue ? Number(slotValue) : 0;
+          if (parsedId) {
+            targetLoadout.talismanIdMap[slotKey] = parsedId;
+          } else {
+            delete targetLoadout.talismanIdMap[slotKey];
+          }
         } else if (obj.slotType === "drinkItemHrids" || obj.slotType === "drinks" || obj.slotType === "consumables") {
           if (Array.isArray(slotValue)) {
             targetLoadout.drinkItemHrids = slotValue;
@@ -7389,7 +8911,7 @@
       }
       try {
         const mwiObj = typeof getMwiObj === 'function' ? getMwiObj() : window.getMwiObj?.();
-        const memMap = mwiObj?.game?.state?.characterLoadoutMap || mwiObj?.game?.state?.actionPresetsMap;
+        const memMap = mwiObj?.game?.state?.characterLoadoutDict || mwiObj?.game?.state?.characterLoadoutMap || mwiObj?.game?.state?.actionPresetsMap;
         if (memMap) {
           const parsed = memMap instanceof Map ? Object.fromEntries(memMap) : memMap;
           if (parsed && Object.keys(parsed).length > 0) {
@@ -7536,6 +9058,15 @@
             globals.initCharacterData_mooPassActionTypeBuffsMap = obj.mooPassActionTypeBuffsMap;
             globals.initCharacterData_guildActionTypeBuffsMap = obj.guildActionTypeBuffsMap;
             globals.initCharacterData_noncombatStats = obj.noncombatStats;
+            globals.initCharacterData_equipmentTaskActionBuffs = obj.equipmentTaskActionBuffs || [];
+            const initCombatStats = obj.combatUnit?.combatDetails?.combatStats;
+            if (initCombatStats) {
+              globals.initCharacterData_talismanSlots = initCombatStats.talismanSlots || 0;
+              globals.initCharacterData_talismanPower = initCombatStats.talismanPower || 0;
+            }
+            if (obj.characterTalismans) {
+              initCharacterTalismans(obj.characterTalismans);
+            }
             syncCharacterLoadouts(obj);
             if (obj.characterQuests) {
               updateQuestsFromPayload(obj.characterQuests);
@@ -7547,7 +9078,13 @@
             globals.initClientData_openableLootDropMap = obj.openableLootDropMap;
             globals.initClientData_personalBuffTypeDetailMap = obj.personalBuffTypeDetailMap || {};
             debounceRefreshProfitPanel();
+            globals.initClientData_talismanModifierDetailMap = obj.talismanModifierDetailMap || {};
+            globals.initClientData_talismanTypeDetailMap = obj.talismanTypeDetailMap || {};
+            globals.initClientData_talismanInfo = obj.talismanInfo || {};
             globals.levelExperienceTable = obj.levelExperienceTable;
+            if (obj.enhancementLevelTotalBonusMultiplierTable) {
+              globals.enhancementLevelTotalBonusMultiplierTable = obj.enhancementLevelTotalBonusMultiplierTable;
+            }
           } else if (obj.type === "market_item_order_books_updated") {
             globals.hasMarketItemUpdate = true;
             globals.freshnessMarketJson.updateDataFromMarket(obj?.marketItemOrderBooks);
@@ -7573,18 +9110,26 @@
           } else if (obj.type === "consumable_buffs_updated" || obj.consumableActionTypeBuffsMap) {
             globals.initCharacterData_consumableActionTypeBuffsMap = obj.consumableActionTypeBuffsMap;
             debounceRefreshProfitPanel();
-          } else if (obj.type === "action_type_drink_slots_updated" || obj.type === "drink_slots_updated" || obj.actionTypeDrinkSlotsMap) {
+          } else if (obj.type === "action_type_consumable_slots_updated" || obj.type === "action_type_drink_slots_updated" || obj.type === "drink_slots_updated" || obj.actionTypeDrinkSlotsMap) {
             globals.initCharacterData_actionTypeDrinkSlotsMap = obj.actionTypeDrinkSlotsMap || obj.drinkSlotsMap;
             debounceRefreshProfitPanel();
           } else if (obj.type === "equipment_buffs_updated") {
             globals.initCharacterData_equipmentActionTypeBuffsMap = obj.equipmentActionTypeBuffsMap;
+            if (obj.equipmentTaskActionBuffs !== undefined) {
+              globals.initCharacterData_equipmentTaskActionBuffs = obj.equipmentTaskActionBuffs || [];
+            }
+            debounceRefreshProfitPanel();
+          } else if (obj.type === "talismans_updated") {
+            updateCharacterTalismans(obj.endCharacterTalismans, obj.deletedTalismanIds);
             debounceRefreshProfitPanel();
           } else if (obj.type === "house_rooms_updated") {
             globals.initCharacterData_houseActionTypeBuffsMap = obj.houseActionTypeBuffsMap;
             debounceRefreshProfitPanel();
-          } else if (obj.type === "achievements_updated") {
-            globals.initCharacterData_achievementActionTypeBuffsMap = obj.achievementActionTypeBuffsMap;
-            debounceRefreshProfitPanel();
+          } else if (obj.type === "achievement_buffs_updated") {
+            if (obj.achievementActionTypeBuffsMap) {
+              globals.initCharacterData_achievementActionTypeBuffsMap = obj.achievementActionTypeBuffsMap;
+              debounceRefreshProfitPanel();
+            }
           } else if (obj.type === "personal_buffs_updated") {
             globals.initCharacterData_personalActionTypeBuffsMap = obj.personalActionTypeBuffsMap;
             debounceRefreshProfitPanel();
@@ -7595,8 +9140,22 @@
             globals.initCharacterData_guildActionTypeBuffsMap = obj.guildActionTypeBuffsMap;
             debounceRefreshProfitPanel();
           } else if (obj.type === "character_stats_updated") {
+            let statsChanged = false;
             if (obj.noncombatStats) {
               globals.initCharacterData_noncombatStats = obj.noncombatStats;
+              statsChanged = true;
+            }
+            const combatStats = obj.combatUnit?.combatDetails?.combatStats;
+            if (combatStats) {
+              const nextSlots = combatStats.talismanSlots || 0;
+              const nextPower = combatStats.talismanPower || 0;
+              if (globals.initCharacterData_talismanSlots !== nextSlots || globals.initCharacterData_talismanPower !== nextPower) {
+                globals.initCharacterData_talismanSlots = nextSlots;
+                globals.initCharacterData_talismanPower = nextPower;
+                statsChanged = true;
+              }
+            }
+            if (statsChanged) {
               debounceRefreshProfitPanel();
             }
           } else if (obj.type === "quests_updated") {
@@ -7698,13 +9257,8 @@
         rebuildProcessingMap();
       }
       if (key === "initClientData_itemDetailMap") {
-        const en2ZhMap = {};
-        for (const [hrid, item] of Object.entries(value)) {
-          const en = item.name;
-          const zh = ZHitemNames[hrid];
-          en2ZhMap[en] = zh;
-        }
-        globals.en2ZhMap = en2ZhMap;
+        syncGameTranslations();
+        rebuildEn2ZhMap(value);
         if (globals.officialMarketValues?.raw) {
           globals.officialMarketValues = parseOfficialMarketValues(globals.officialMarketValues.raw);
         }
@@ -7735,7 +9289,13 @@
       globals.initClientData_itemDetailMap = obj.itemDetailMap;
       globals.initClientData_openableLootDropMap = obj.openableLootDropMap;
       globals.initClientData_personalBuffTypeDetailMap = obj.personalBuffTypeDetailMap || {};
+      globals.initClientData_talismanModifierDetailMap = obj.talismanModifierDetailMap || {};
+      globals.initClientData_talismanTypeDetailMap = obj.talismanTypeDetailMap || {};
+      globals.initClientData_talismanInfo = obj.talismanInfo || {};
       globals.levelExperienceTable = obj.levelExperienceTable;
+      if (obj.enhancementLevelTotalBonusMultiplierTable) {
+        globals.enhancementLevelTotalBonusMultiplierTable = obj.enhancementLevelTotalBonusMultiplierTable;
+      }
     }
     hookWS();
     preFetchData();
