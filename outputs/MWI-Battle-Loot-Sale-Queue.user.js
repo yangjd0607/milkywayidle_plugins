@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MWI 战利品待售队列 - 智能出售
 // @namespace    https://github.com/yangjd0607/milkywayidle_plugins/battle-loot-sale
-// @version      20261226.0.10.19
+// @version      20261226.0.10.20
 // @author       NoTimeee
 // @description  自动获取战斗战利品，按排队比例智能出售；战利品默认全选，库存手动或按分类选择；开箱结果消息提醒。
 // @license      MIT
@@ -63,7 +63,7 @@
   "use strict";
 
   if (launcherId) document.getElementById(launcherId)?.setAttribute("data-started", "true");
-  const VERSION = "20261226.0.10.19";
+  const VERSION = "20261226.0.10.20";
   const INSTANCE_ATTRIBUTE = "data-mwi-battle-loot-smart-sale";
   if (document.documentElement.hasAttribute(INSTANCE_ATTRIBUTE)) return;
   document.documentElement.setAttribute(INSTANCE_ATTRIBUTE, VERSION);
@@ -2130,7 +2130,7 @@
       panel.innerHTML = `<section aria-label="${opening ? "开箱" : "仓库出售"}预览">
         <strong>${opening ? "一键开箱" : "智能出售仓库"} · ${preview ? "确认前不会执行" : working ? "处理中" : "处理结果"}</strong>
         <div class="mwi-inventory-grid">${rows.map((row) => `<button type="button" class="mwi-inventory-tile" data-inventory-row="${batch.rows.indexOf(row)}" data-current="${row === current}" data-status="${row.status}" aria-label="${escapeHtml(row.name)}" aria-pressed="${!!row.selected}" title="${escapeHtml(row.reason || "")}">
-          ${iconMarkup(row)}<span class="mwi-inventory-check">${row.selected ? "✓" : ""}</span><span class="mwi-inventory-count">${shortQuantity(row.quantity > 0 ? row.quantity : inventoryQuantity(row, counts))}</span></button>`).join("")}</div>
+          ${iconMarkup(row)}<span class="mwi-inventory-check">${row.selected ? "✓" : ""}</span><span class="mwi-inventory-count">${itemQuantityText(row.quantity > 0 ? row.quantity : inventoryQuantity(row, counts))}</span></button>`).join("")}</div>
         ${current ? `<div class="mwi-inventory-detail"><b>${escapeHtml(current.name)}</b> · 本次 ${current.quantity || 0}${opening ? "" : ` · 单价 ${current.price?.toLocaleString("zh-CN") || "—"} · 预计税后 ${current.estimatedNet?.toLocaleString("zh-CN") || "—"}`}<br>${escapeHtml(current.reason || "")}</div>` : ""}
         ${preview ? `<div>已选 ${selected.length} 项 · ${opening ? "本次开启" : "全部成交后预计税后"} ${total.toLocaleString("zh-CN")}${opening ? " 个" : ` · 剩余槽位 ${slots ?? "未知"}`}${capacityProblem ? "；槽位不足，请减少勾选" : ""}</div>` : ""}
         <div role="status">${escapeHtml(batch.summary)}</div>
@@ -2367,7 +2367,7 @@
       #${MARKET_NAV_ID} .mwi-sale-icon svg{width:24px;height:24px}
       #${MARKET_NAV_ID} .mwi-sale-market-remove,#${MARKET_NAV_ID} .mwi-sale-market-next{flex:none;min-height:28px;padding:3px 9px;border:0;border-radius:4px;background:var(--color-space-600,#52649a);color:#fff;cursor:pointer;white-space:nowrap}
       #${MARKET_NAV_ID} button:disabled{opacity:.5;cursor:not-allowed}
-      #${ROOT_ID}{--mwi-sale-tile-size:40px}
+      #${ROOT_ID}{--mwi-sale-tile-size:48px}
       #${ROOT_ID} .mwi-sale-icon-grid{display:grid;grid-template-columns:repeat(auto-fill,var(--mwi-sale-tile-size));gap:5px;max-height:43vh;overflow:auto;margin:8px 0;padding:3px;touch-action:pan-y;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
       #${ROOT_ID} .mwi-sale-icon-tile{position:relative;box-sizing:border-box;min-width:0;width:var(--mwi-sale-tile-size);height:var(--mwi-sale-tile-size);border:1px solid #54678e;border-radius:6px;background:#202c4d}
       #${ROOT_ID} .mwi-sale-icon-tile[data-selected="true"]{border-color:#ffd98a;background:#35496d}
@@ -2377,11 +2377,11 @@
       #${ROOT_ID} .mwi-sale-icon-tile[data-current="true"]{box-shadow:inset 0 0 0 1px #c1d6ff}
       #${ROOT_ID} .mwi-sale-icon-tile:focus-within{outline:2px solid #b3ceff;outline-offset:1px}
       #${ROOT_ID} .mwi-sale-tile-hit{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;margin:0}
-      #${ROOT_ID} .mwi-sale-tile-hit .mwi-sale-icon{width:24px;height:24px;pointer-events:none}
+      #${ROOT_ID} .mwi-sale-tile-hit .mwi-sale-icon{width:28px;height:28px;pointer-events:none}
       #${ROOT_ID} .mwi-sale-tile-hit input[type="checkbox"]{position:absolute;inset:0;box-sizing:border-box;width:100%;height:100%;margin:0;opacity:0;cursor:pointer}
       #${ROOT_ID} .mwi-sale-tile-hit input:disabled{cursor:default;pointer-events:none}
       #${ROOT_ID} .mwi-sale-tile-check{position:absolute;left:2px;top:2px;display:grid;place-items:center;width:12px;height:12px;border:1px solid #a7b8de;border-radius:3px;background:#18233d;color:white;font-size:11px;line-height:1;pointer-events:none}
-      #${ROOT_ID} .mwi-sale-corner-count{position:absolute;bottom:0;right:0;z-index:1;max-width:100%;box-sizing:border-box;padding:0 3px;border-radius:4px 0 5px 0;background:rgba(12,20,39,.94);color:#ffe7aa;font-size:10px;line-height:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none}
+      #${ROOT_ID} .mwi-sale-corner-count{position:absolute;bottom:0;right:0;z-index:1;max-width:100%;box-sizing:border-box;padding:0 3px;border-radius:4px 0 5px 0;background:rgba(12,20,39,.94);color:#ffe7aa;font-size:10px;line-height:12px;font-variant-numeric:tabular-nums;white-space:normal;overflow-wrap:anywhere;text-align:right;pointer-events:none}
       #${ROOT_ID} .mwi-sale-tile-kept{position:absolute;left:2px;bottom:1px;color:#d8d4bd;font-size:11px;pointer-events:none}
       #${MARKET_NAV_ID} .mwi-sale-stock-badge{bottom:0;right:0;top:auto}
       #${ROOT_ID} .mwi-sale-mobile-current{display:none;margin:4px 0;color:#bdcbea;font-size:11px;overflow-wrap:anywhere}
@@ -2390,7 +2390,7 @@
       #${ROOT_ID} .mwi-sale-mobile-current span{display:block}
       #${ROOT_ID} .mwi-sale-msg:empty{display:none}
       @media(max-width:580px){
-        #${ROOT_ID}{--mwi-sale-tile-size:36px}
+        #${ROOT_ID}{--mwi-sale-tile-size:44px}
         #${ROOT_ID} .mwi-sale-card{padding:8px;padding-bottom:max(8px,env(safe-area-inset-bottom));font-size:12px}
         #${ROOT_ID} .mwi-sale-title{margin-bottom:3px}
         #${ROOT_ID} .mwi-sale-select-row{gap:4px;margin:4px 0}
@@ -2408,7 +2408,7 @@
         #${ROOT_ID} .mwi-sale-mobile-current span{display:block}
       }
       @media(max-width:580px){#${MARKET_NAV_ID} .mwi-sale-market-remove{display:none}#${MARKET_NAV_ID} .mwi-sale-market-progress{font-size:11px}}
-      .${INVENTORY_TOOLS_CLASS}{box-sizing:border-box;width:100%;padding:0 .5rem;margin:2px 0;color:inherit;font:inherit;font-size:12px;--mwi-inventory-size:40px}
+      .${INVENTORY_TOOLS_CLASS}{box-sizing:border-box;width:100%;padding:0 .5rem;margin:2px 0;color:inherit;font:inherit;font-size:12px;--mwi-inventory-size:48px}
       .${INVENTORY_TOOLS_CLASS} button{box-sizing:border-box;border:1px solid #738ab3;border-radius:4px;background:#344a79;color:#fff;font:inherit;cursor:pointer;min-height:28px;padding:3px 6px;touch-action:manipulation}
       .${INVENTORY_TOOLS_CLASS} button:disabled{opacity:.45;cursor:default}
       .mwi-inventory-toolbar{display:flex;gap:4px;align-items:center;min-width:0}
@@ -2422,17 +2422,17 @@
       .${INVENTORY_TOOLS_CLASS} .mwi-inventory-tile{position:relative;display:grid;place-items:center;width:var(--mwi-inventory-size);height:var(--mwi-inventory-size);padding:0;background:#202c4d}
       .mwi-inventory-tile[aria-pressed="true"]{border-color:#ffd98a;background:#35496d}
       .mwi-inventory-tile[data-current="true"]{box-shadow:inset 0 0 0 1px #c1d6ff}
-      .${INVENTORY_TOOLS_CLASS} .mwi-sale-icon{display:grid;place-items:center;width:24px;height:24px;flex:none}
+      .${INVENTORY_TOOLS_CLASS} .mwi-sale-icon{display:grid;place-items:center;width:28px;height:28px;flex:none}
       .${INVENTORY_TOOLS_CLASS} .mwi-sale-icon svg{width:100%;height:100%}
       .mwi-inventory-check{position:absolute;top:1px;left:1px;display:grid;place-items:center;width:12px;height:12px;border:1px solid #a7b8de;border-radius:3px;background:#18233d;font-size:10px;line-height:1}
-      .mwi-inventory-count{position:absolute;bottom:0;right:0;max-width:100%;padding:0 2px;border-radius:4px;background:#10182c;color:#ffe7aa;font-size:10px;line-height:14px;white-space:nowrap;overflow:hidden}
+      .mwi-inventory-count{position:absolute;bottom:0;right:0;max-width:100%;box-sizing:border-box;padding:0 2px;border-radius:4px;background:#10182c;color:#ffe7aa;font-size:10px;line-height:12px;font-variant-numeric:tabular-nums;white-space:normal;overflow-wrap:anywhere;text-align:right}
       .mwi-inventory-actions{display:flex;gap:4px;flex-wrap:wrap;margin-top:5px}
       .${INVENTORY_TOOLS_CLASS} .mwi-inventory-confirm{flex:1;background:#346444;border-color:#80bf91}
       [data-mwi-sale-inventory-tile]{position:relative!important}
       [data-mwi-sale-inventory-tile]>.mwi-inventory-pick{position:absolute;top:2px;left:2px;z-index:9;display:grid;place-items:center;box-sizing:border-box;width:16px;height:16px;border:1px solid #8b9bbb;border-radius:4px;background:#18233d;pointer-events:none}
       .mwi-inventory-pick[aria-checked="true"]{border-color:#b9d4ff;background:#356bba}
       .mwi-inventory-pick:focus-visible{outline:2px solid #b3ceff;outline-offset:1px}
-      @media(max-width:580px){.${INVENTORY_TOOLS_CLASS}{--mwi-inventory-size:36px;padding:0 3px}.mwi-inventory-grid{gap:4px;max-height:32vh}.mwi-inventory-toolbar button{padding:3px 2px;font-size:11px;min-height:30px}}
+      @media(max-width:580px){.${INVENTORY_TOOLS_CLASS}{--mwi-inventory-size:44px;padding:0 3px}.mwi-inventory-grid{gap:4px;max-height:32vh}.mwi-inventory-toolbar button{padding:3px 2px;font-size:11px;min-height:30px}}
     `;
     if (!style.isConnected) document.head.appendChild(style);
   }
@@ -2539,13 +2539,9 @@
     }
   }
 
-  function shortQuantity(value) {
+  function itemQuantityText(value) {
     if (value == null || !Number.isFinite(Number(value))) return "—";
-    const count = Number(value);
-    for (const [scale, suffix] of [[1e12, "T"], [1e9, "B"], [1e6, "M"], [1e3, "K"]]) {
-      if (count >= scale) return `${(count / scale).toFixed(1).replace(/\.0$/, "")}${suffix}`;
-    }
-    return String(count);
+    return Number(value).toLocaleString("zh-CN");
   }
 
   function iconTileMarkup(item, index, inventory, row = null) {
@@ -2565,7 +2561,7 @@
     return `<div class="mwi-sale-icon-tile" role="group" tabindex="${selectable ? -1 : 0}" aria-label="${escapeHtml(item.name)}" data-tile-key="${escapeHtml(key)}" data-tile-index="${index}" data-selected="${!!selected}" data-status="${row?.status || "idle"}" data-current="${getCurrent() && itemKey(getCurrent()) === key}" title="${escapeHtml(title)}">
       <label class="mwi-sale-tile-hit">${iconMarkup(item)}<input type="checkbox" ${row ? `data-row="${index}"` : `data-select-key="${escapeHtml(key)}"`} aria-label="选择 ${escapeHtml(item.name)}" ${selected ? "checked" : ""} ${selectable ? "" : "disabled"}>
       <span class="mwi-sale-tile-check" aria-hidden="true">${selected ? "✓" : ""}</span></label>
-      <span class="mwi-sale-corner-count" aria-label="${row ? "本次数量" : "库存数量"} ${count == null ? "未确认" : count}">${approximate ? "≈" : ""}${shortQuantity(count)}</span>
+      <span class="mwi-sale-corner-count" aria-label="${row ? "本次数量" : "库存数量"} ${count == null ? "未确认" : count}">${approximate ? "≈" : ""}${itemQuantityText(count)}</span>
       ${state.keepKeys.has(key) ? '<span class="mwi-sale-tile-kept" aria-hidden="true">留</span>' : ""}
       </div>`;
   }
@@ -2930,7 +2926,7 @@
         if (!item) continue;
         const badge = tile.querySelector(".mwi-sale-corner-count");
         const count = inventoryQuantity(item, inventory);
-        const label = `${inventory?.approximateKeys?.has(itemKey(item)) ? "≈" : ""}${shortQuantity(count)}`;
+        const label = `${inventory?.approximateKeys?.has(itemKey(item)) ? "≈" : ""}${itemQuantityText(count)}`;
         if (badge && badge.textContent !== label) {
           badge.textContent = label;
           badge.setAttribute("aria-label", `库存数量 ${count == null ? "未确认" : count}`);
