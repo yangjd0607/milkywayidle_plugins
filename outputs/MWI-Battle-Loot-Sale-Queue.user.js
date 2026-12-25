@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MWI 战利品待售队列 - 智能出售
 // @namespace    https://github.com/yangjd0607/milkywayidle_plugins/battle-loot-sale
-// @version      20261226.0.10.17
+// @version      20261226.0.10.18
 // @author       NoTimeee
 // @description  自动获取战斗战利品，按排队比例智能出售；战利品默认全选，库存手动或按分类选择；开箱结果消息提醒。
 // @license      MIT
@@ -63,7 +63,7 @@
   "use strict";
 
   if (launcherId) document.getElementById(launcherId)?.setAttribute("data-started", "true");
-  const VERSION = "20261226.0.10.17";
+  const VERSION = "20261226.0.10.18";
   const INSTANCE_ATTRIBUTE = "data-mwi-battle-loot-smart-sale";
   if (document.documentElement.hasAttribute(INSTANCE_ATTRIBUTE)) return;
   document.documentElement.setAttribute(INSTANCE_ATTRIBUTE, VERSION);
@@ -75,7 +75,7 @@
   const ADD_BUTTON_ID = `${ROOT_ID}-collect`;
   const MARKET_NAV_ID = `${ROOT_ID}-market-nav`;
   const BATCH_PANEL_ID = `${ROOT_ID}-batch-inline`;
-  const TOGGLE_SIZE = 24;
+  const TOGGLE_SIZE = 30;
   const INVENTORY_TOOLS_CLASS = "mwi-sale-inventory-tools";
   const STORE_PREFIX = "mwi-battle-loot-sale-queue:v1:";
   const ITEM_CONTAINER_SELECTOR = '[class*="Item_itemContainer"]';
