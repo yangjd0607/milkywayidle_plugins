@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MWI 战利品待售队列 - 智能出售
 // @namespace    https://github.com/yangjd0607/milkywayidle_plugins/battle-loot-sale
-// @version      20261226.0.10.18
+// @version      20261226.0.10.19
 // @author       NoTimeee
 // @description  自动获取战斗战利品，按排队比例智能出售；战利品默认全选，库存手动或按分类选择；开箱结果消息提醒。
 // @license      MIT
@@ -63,7 +63,7 @@
   "use strict";
 
   if (launcherId) document.getElementById(launcherId)?.setAttribute("data-started", "true");
-  const VERSION = "20261226.0.10.18";
+  const VERSION = "20261226.0.10.19";
   const INSTANCE_ATTRIBUTE = "data-mwi-battle-loot-smart-sale";
   if (document.documentElement.hasAttribute(INSTANCE_ATTRIBUTE)) return;
   document.documentElement.setAttribute(INSTANCE_ATTRIBUTE, VERSION);
@@ -375,10 +375,16 @@
   }
 
   function nativeInventoryPanels() {
-    // Profit tabs reuse the Inventory CSS class, but their injected markup has
-    // no React-owned host fiber. Do not add inventory controls to those clones.
+    // The native filter and items sections exist even with an empty inventory.
+    // Profit tabs copy Inventory CSS classes but do not have this filter bar.
+    // DOM recognition must not depend on access to React's private properties.
     return [...document.querySelectorAll('[class*="Inventory_inventory__"]')]
-      .filter((panel) => !!findReactFiber(panel));
+      .filter((panel) => {
+        const children = [...panel.children];
+        const filter = children.find((child) => child.matches('[class*="Inventory_itemFilter__"]'));
+        return !!filter?.querySelector('[class*="Inventory_itemFilterContainer__"] [class*="Inventory_filterInput__"]')
+          && children.some((child) => child.matches('[class*="Inventory_items__"]'));
+      });
   }
 
   function liveItemSource() {
