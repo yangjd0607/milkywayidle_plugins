@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MWI 战利品待售队列 - 智能出售
 // @namespace    https://github.com/yangjd0607/milkywayidle_plugins/battle-loot-sale
-// @version      20261226.0.10.20
+// @version      20261226.0.10.21
 // @author       NoTimeee
 // @description  自动获取战斗战利品，按排队比例智能出售；战利品默认全选，库存手动或按分类选择；开箱结果消息提醒。
 // @license      MIT
@@ -63,7 +63,7 @@
   "use strict";
 
   if (launcherId) document.getElementById(launcherId)?.setAttribute("data-started", "true");
-  const VERSION = "20261226.0.10.20";
+  const VERSION = "20261226.0.10.21";
   const INSTANCE_ATTRIBUTE = "data-mwi-battle-loot-smart-sale";
   if (document.documentElement.hasAttribute(INSTANCE_ATTRIBUTE)) return;
   document.documentElement.setAttribute(INSTANCE_ATTRIBUTE, VERSION);
@@ -2381,7 +2381,7 @@
       #${ROOT_ID} .mwi-sale-tile-hit input[type="checkbox"]{position:absolute;inset:0;box-sizing:border-box;width:100%;height:100%;margin:0;opacity:0;cursor:pointer}
       #${ROOT_ID} .mwi-sale-tile-hit input:disabled{cursor:default;pointer-events:none}
       #${ROOT_ID} .mwi-sale-tile-check{position:absolute;left:2px;top:2px;display:grid;place-items:center;width:12px;height:12px;border:1px solid #a7b8de;border-radius:3px;background:#18233d;color:white;font-size:11px;line-height:1;pointer-events:none}
-      #${ROOT_ID} .mwi-sale-corner-count{position:absolute;bottom:0;right:0;z-index:1;max-width:100%;box-sizing:border-box;padding:0 3px;border-radius:4px 0 5px 0;background:rgba(12,20,39,.94);color:#ffe7aa;font-size:10px;line-height:12px;font-variant-numeric:tabular-nums;white-space:normal;overflow-wrap:anywhere;text-align:right;pointer-events:none}
+      #${ROOT_ID} .mwi-sale-corner-count{position:absolute;bottom:0;right:0;z-index:1;max-width:100%;box-sizing:border-box;padding:0 3px;border-radius:4px 0 5px 0;background:rgba(12,20,39,.94);color:#ffe7aa;font-size:10px;line-height:12px;font-variant-numeric:tabular-nums;white-space:nowrap;text-align:right;pointer-events:none}
       #${ROOT_ID} .mwi-sale-tile-kept{position:absolute;left:2px;bottom:1px;color:#d8d4bd;font-size:11px;pointer-events:none}
       #${MARKET_NAV_ID} .mwi-sale-stock-badge{bottom:0;right:0;top:auto}
       #${ROOT_ID} .mwi-sale-mobile-current{display:none;margin:4px 0;color:#bdcbea;font-size:11px;overflow-wrap:anywhere}
@@ -2425,7 +2425,7 @@
       .${INVENTORY_TOOLS_CLASS} .mwi-sale-icon{display:grid;place-items:center;width:28px;height:28px;flex:none}
       .${INVENTORY_TOOLS_CLASS} .mwi-sale-icon svg{width:100%;height:100%}
       .mwi-inventory-check{position:absolute;top:1px;left:1px;display:grid;place-items:center;width:12px;height:12px;border:1px solid #a7b8de;border-radius:3px;background:#18233d;font-size:10px;line-height:1}
-      .mwi-inventory-count{position:absolute;bottom:0;right:0;max-width:100%;box-sizing:border-box;padding:0 2px;border-radius:4px;background:#10182c;color:#ffe7aa;font-size:10px;line-height:12px;font-variant-numeric:tabular-nums;white-space:normal;overflow-wrap:anywhere;text-align:right}
+      .mwi-inventory-count{position:absolute;bottom:0;right:0;max-width:100%;box-sizing:border-box;padding:0 2px;border-radius:4px;background:#10182c;color:#ffe7aa;font-size:10px;line-height:12px;font-variant-numeric:tabular-nums;white-space:nowrap;text-align:right}
       .mwi-inventory-actions{display:flex;gap:4px;flex-wrap:wrap;margin-top:5px}
       .${INVENTORY_TOOLS_CLASS} .mwi-inventory-confirm{flex:1;background:#346444;border-color:#80bf91}
       [data-mwi-sale-inventory-tile]{position:relative!important}
@@ -2541,7 +2541,11 @@
 
   function itemQuantityText(value) {
     if (value == null || !Number.isFinite(Number(value))) return "—";
-    return Number(value).toLocaleString("zh-CN");
+    const count = Number(value);
+    for (const [scale, suffix] of [[1e12, "T"], [1e9, "B"], [1e6, "M"], [1e3, "K"]]) {
+      if (count >= scale) return `${Math.floor(count / scale)}${suffix}`;
+    }
+    return String(count);
   }
 
   function iconTileMarkup(item, index, inventory, row = null) {
