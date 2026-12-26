@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MWI 战利品待售队列 - 智能出售
 // @namespace    https://github.com/yangjd0607/milkywayidle_plugins/battle-loot-sale
-// @version      20261226.0.10.23
+// @version      20261226.0.10.24
 // @author       NoTimeee
 // @description  自动获取战斗战利品，按排队比例智能出售；战利品默认全选，库存手动或按分类选择；开箱结果消息提醒。
 // @license      MIT
@@ -63,7 +63,7 @@
   "use strict";
 
   if (launcherId) document.getElementById(launcherId)?.setAttribute("data-started", "true");
-  const VERSION = "20261226.0.10.23";
+  const VERSION = "20261226.0.10.24";
   const INSTANCE_ATTRIBUTE = "data-mwi-battle-loot-smart-sale";
   if (document.documentElement.hasAttribute(INSTANCE_ATTRIBUTE)) return;
   document.documentElement.setAttribute(INSTANCE_ATTRIBUTE, VERSION);
@@ -78,6 +78,7 @@
   const TOGGLE_SIZE = 30;
   const INVENTORY_TOOLS_CLASS = "mwi-sale-inventory-tools";
   const INVENTORY_DIALOG_ID = `${ROOT_ID}-inventory-dialog`;
+  const INVENTORY_NOTICE_ID = `${ROOT_ID}-inventory-notice`;
   const STORE_PREFIX = "mwi-battle-loot-sale-queue:v1:";
   const ITEM_CONTAINER_SELECTOR = '[class*="Item_itemContainer"]';
   const ITEM_SELECTOR = '[class*="Item_item__"]';
@@ -114,7 +115,7 @@
     core: null, connection: null, characterKey: "", cancelRead: null,
     summary: "", createdAt: 0, clearRequested: false,
   };
-  const inventoryTools = { selecting: false, selected: new Map(), host: null, currentKey: "", message: "", dialogOpen: false, logs: [], snapshots: new Map(), lastSummary: "" };
+  const inventoryTools = { selecting: false, selected: new Map(), host: null, currentKey: "", message: "", dialogOpen: false, notice: null, noticeTimer: 0 };
   const inventorySelectionPanels = new WeakSet();
   const inventoryTilePositions = new WeakMap();
   const openResultReceipts = [];
@@ -954,6 +955,11 @@
     }
     if (batch.phase === "done") state.busy = false;
     if (batch.clearRequested) { finishClearQueue(); return; }
+    if (batch.source === "inventory" && batch.phase === "done") {
+      const message = batch.summary;
+      Object.assign(batch, { phase: "idle", source: "queue", mode: "listing", rows: [], stopped: false, summary: "" });
+      setInventoryMessage(message);
+    }
     render();
   }
 
@@ -971,6 +977,7 @@
         throw new Error("挂单槽位不足，请减少勾选数量；不会自动领取或取消已有挂单。");
       }
     } catch (error) { batch.summary = error.message; renderBatchPanel(); return; }
+    if (batch.source === "inventory") for (const row of rows) row.executing = true;
     batch.phase = "running";
     batch.summary = "正在执行；请勿同时手动交易或运行其他自动交易脚本。停止只会阻止后续项，不会撤销已提交项。";
     render();
@@ -1221,6 +1228,7 @@
     if (batch.phase !== "preview" || batch.stopped || state.pendingTrade) return;
     const rows = batch.rows.filter((row) => row.selected && row.status === "ready");
     if (!rows.length) return;
+    for (const row of rows) row.executing = true;
     batch.phase = "running";
     batch.summary = "正在逐项开箱；请勿同时手动开箱、出售或使用其他批量脚本。";
     render();
@@ -1237,8 +1245,6 @@
           const result = await submitOpenRow(batch.core, batch.connection, row);
           row.status = result.status;
           row.reason = result.reason;
-          row.gainedItems = result.gainedItems;
-          row.grantedBuffs = result.grantedBuffs;
           if (result.status !== "success") { batch.stopped = true; break; }
           completeTradeRow(row);
         } catch (error) {
@@ -1289,14 +1295,17 @@
   }
 
   function finishInventoryOperation(label, rows) {
-    const successes = rows.filter((row) => row.status === "success").length;
-    const uncertain = batch.rows.filter((row) => row.status === "uncertain").length;
-    const skipped = batch.rows.filter((row) => row.status === "skipped").length;
-    const unexecuted = batch.rows.length - successes - uncertain - skipped;
-    inventoryTools.message = "";
+    const success = rows.filter((row) => row.status === "success").length;
+    const failed = rows.filter((row) => row.status === "skipped").length;
+    const uncertain = rows.filter((row) => row.status === "uncertain").length;
+    const untouched = rows.length - success - failed - uncertain;
+    const stopped = batch.stopped;
     state.busy = false;
-    batch.phase = "done";
-    batch.summary = `${label}${batch.stopped ? "已停止" : "完成"}：成功 ${successes} 项，失败或跳过 ${skipped} 项，待核对 ${uncertain} 项，未执行 ${unexecuted} 项。`;
+    inventoryTools.dialogOpen = false;
+    inventoryTools.message = "";
+    Object.assign(batch, { phase: "idle", source: "queue", mode: "listing", rows: [], summary: "", stopped: false });
+    const result = [`成功 ${success} 项`, `失败 ${failed} 项`, uncertain ? `待核对 ${uncertain} 项` : "", untouched ? `未执行 ${untouched} 项` : ""].filter(Boolean).join("，");
+    showInventoryNotice(`${label === "开箱" ? "开箱" : "出售挂牌"}${stopped ? "已停止" : "完成"}`, result, { warning: !!(failed || uncertain || untouched), pending: !!state.pendingTrade });
     try { flushDeferredLoot(); } catch (error) { state.collectionError = error.message; }
     render();
   }
@@ -2055,8 +2064,8 @@
 
   function setInventoryMessage(message) {
     inventoryTools.message = message;
-    inventoryTools.dialogOpen = true;
-    renderInventoryOperation();
+    if (batch.source === "inventory" && batch.phase === "preview") renderInventoryOperation();
+    else showInventoryNotice(state.pendingTrade ? "结果待核对" : "提示", message, { warning: true, pending: !!state.pendingTrade });
   }
 
   function startInventoryAction(mode, host) {
@@ -2069,9 +2078,7 @@
     if (batch.phase !== "idle") closeBatch();
     inventoryTools.message = "";
     inventoryTools.dialogOpen = true;
-    inventoryTools.logs = [];
-    inventoryTools.snapshots.clear();
-    inventoryTools.lastSummary = "";
+    clearInventoryNotice();
     inventoryTools.currentKey = itemKey(items[0]);
     if (mode === "open") prepareOpenBatch(items); else prepareBatch("listing", items);
   }
@@ -2095,37 +2102,48 @@
     } catch (error) { setInventoryMessage(error.message); }
   }
 
-  function inventoryStatus(row) {
-    if (["waiting", "reading", "ready"].includes(row.status) && batch.phase === "done") return row.selected ? "未执行" : "未选择";
-    return ({ waiting: "等待读取", reading: "读取／复核", ready: "待确认", submitting: "等待回报", success: "成功", skipped: "失败／跳过", uncertain: "待核对" })[row.status] || row.status;
+  function clearInventoryNotice() {
+    clearTimeout(inventoryTools.noticeTimer);
+    inventoryTools.notice = null;
+    document.getElementById(INVENTORY_NOTICE_ID)?.remove();
   }
 
-  function captureInventoryProgress() {
-    if (batch.source !== "inventory") return;
-    const append = (text) => inventoryTools.logs.push({ time: new Date().toLocaleTimeString("zh-CN", { hour12: false }), text });
-    if (batch.summary && inventoryTools.lastSummary !== batch.summary) {
-      append(batch.summary);
-      inventoryTools.lastSummary = batch.summary;
-    }
-    for (const row of batch.rows) {
-      const signature = JSON.stringify([inventoryStatus(row), row.reason, row.quantity, row.price]);
-      const key = itemKey(row);
-      if (inventoryTools.snapshots.get(key) === signature) continue;
-      inventoryTools.snapshots.set(key, signature);
-      append(`${row.name} × ${row.quantity || 0}${row.price ? `，单价 ${row.price.toLocaleString("zh-CN")}` : ""} · ${inventoryStatus(row)}：${row.reason || ""}`);
-    }
+  function showInventoryNotice(title, text, options = {}) {
+    clearTimeout(inventoryTools.noticeTimer);
+    const notice = { title, text, working: !!options.working, warning: !!options.warning, pending: !!options.pending };
+    inventoryTools.notice = notice;
+    renderInventoryNotice();
+    if (!notice.working && !notice.pending) inventoryTools.noticeTimer = setTimeout(() => {
+      if (inventoryTools.notice === notice) clearInventoryNotice();
+    }, notice.warning ? 15000 : 10000);
   }
 
-  function inventoryRewards(row) {
-    const rewards = (Array.isArray(row.gainedItems) ? row.gainedItems : []).map((item) => {
-      const key = `itemNames.${item.itemHrid}`;
-      let name;
-      try { name = batch.core?.props?.t?.(key); } catch (_) { /* Use the item definition below. */ }
-      if (!name || name === key) name = getItemDetailMap()?.[item.itemHrid]?.name || item.itemHrid || "物品";
-      return `${name}${item.enhancementLevel > 0 ? ` +${item.enhancementLevel}` : ""} × ${Number(item.count || 0).toLocaleString("zh-CN")}`;
-    });
-    if (row.grantedBuffs?.length) rewards.push(`获得增益 ${row.grantedBuffs.length} 项`);
-    return rewards.join("；");
+  function renderInventoryNotice() {
+    const notice = inventoryTools.notice;
+    let panel = document.getElementById(INVENTORY_NOTICE_ID);
+    if (!notice) { panel?.remove(); return; }
+    if (!panel) {
+      panel = document.createElement("div");
+      panel.id = INVENTORY_NOTICE_ID;
+      panel.setAttribute("aria-live", "polite");
+      document.body.appendChild(panel);
+    }
+    panel.setAttribute("role", notice.warning ? "alert" : "status");
+    panel.dataset.warning = String(notice.warning);
+    const signature = JSON.stringify([notice, batch.stopped, !!state.pendingTrade]);
+    if (panel.dataset.signature === signature) return;
+    panel.dataset.signature = signature;
+    panel.innerHTML = `<strong>${escapeHtml(notice.title)}</strong><div>${escapeHtml(notice.text)}</div>
+      <button type="button" class="mwi-inventory-notice-close" data-notice-action="${notice.working ? "stop" : "close"}" aria-label="${notice.working ? "停止后续操作" : "关闭消息"}" ${notice.working && batch.stopped ? "disabled" : ""}>${notice.working ? batch.stopped ? "停止中" : "停止" : "×"}</button>
+      ${notice.pending && state.pendingTrade ? '<button type="button" data-notice-action="acknowledge">核对上次结果</button>' : ""}`;
+    panel.querySelectorAll("[data-notice-action]").forEach((button) => button.addEventListener("click", () => {
+      if (button.dataset.noticeAction === "stop") stopBatch();
+      if (button.dataset.noticeAction === "close") clearInventoryNotice();
+      if (button.dataset.noticeAction === "acknowledge") {
+        acknowledgePendingTrade();
+        if (!state.pendingTrade) clearInventoryNotice();
+      }
+    }));
   }
 
   function closeInventoryDialog() {
@@ -2145,70 +2163,66 @@
 
   function renderInventoryOperation() {
     let dialog = document.getElementById(INVENTORY_DIALOG_ID);
-    if (!inventoryTools.dialogOpen) {
+    const active = batch.source === "inventory" && batch.phase !== "idle";
+    const preview = active && batch.phase === "preview";
+    if (!preview) {
+      inventoryTools.dialogOpen = false;
       if (dialog) {
         if (dialog.open && typeof dialog.close === "function") dialog.close();
         else dialog.removeAttribute("open");
       }
+      if (active && ["preparing", "running"].includes(batch.phase)) {
+        const running = batch.phase === "running";
+        const rows = running ? batch.rows.filter((row) => row.executing) : batch.rows;
+        const done = rows.filter((row) => running ? ["success", "skipped", "uncertain"].includes(row.status) : !["waiting", "reading"].includes(row.status)).length;
+        const current = rows.find((row) => ["reading", "submitting"].includes(row.status)) || rows.find((row) => ["waiting", "ready"].includes(row.status));
+        const operation = batch.mode === "open" ? "开箱" : running ? "出售挂牌" : "出售查价";
+        showInventoryNotice(batch.stopped ? `${operation}：正在停止` : `${operation}${current ? `：${current.name}` : ""}`, `进度：${done}/${rows.length}`, { working: true });
+      } else renderInventoryNotice();
       return;
     }
+    inventoryTools.dialogOpen = true;
+    if (inventoryTools.notice?.working) clearInventoryNotice();
     if (!dialog) {
       dialog = document.createElement("dialog");
       dialog.id = INVENTORY_DIALOG_ID;
       dialog.setAttribute("aria-labelledby", `${INVENTORY_DIALOG_ID}-title`);
       dialog.setAttribute("aria-modal", "true");
-      dialog.innerHTML = `<header><h2 id="${INVENTORY_DIALOG_ID}-title">库存批量操作</h2><button type="button" data-inventory-dialog-close aria-label="关闭批量操作弹窗">×</button></header><div class="mwi-inventory-dialog-body"></div>`;
+      dialog.innerHTML = `<header><h2 id="${INVENTORY_DIALOG_ID}-title"></h2><button type="button" data-inventory-dialog-close aria-label="关闭预览">×</button></header><div class="mwi-inventory-dialog-body"></div>`;
       dialog.addEventListener("cancel", (event) => { event.preventDefault(); closeInventoryDialog(); });
       dialog.querySelector("[data-inventory-dialog-close]").addEventListener("click", closeInventoryDialog);
       document.body.appendChild(dialog);
     }
-    const active = batch.source === "inventory" && batch.phase !== "idle";
-    const rows = active ? batch.rows : [];
-    captureInventoryProgress();
+    const rows = batch.rows;
     const current = rows.find((row) => itemKey(row) === inventoryTools.currentKey) || rows[0];
     if (current) inventoryTools.currentKey = itemKey(current);
-    const preview = active && batch.phase === "preview";
-    const working = active && ["preparing", "running"].includes(batch.phase);
     const opening = batch.mode === "open";
     const selected = rows.filter((row) => row.selected && row.status === "ready");
-    const slots = preview && !opening ? freeListingSlots(batch.core) : null;
-    const capacityProblem = preview && !opening && (slots == null || selected.length > slots);
-    const pending = state.pendingTrade;
-    dialog.querySelector("[data-inventory-dialog-close]").title = working ? "关闭会先停止后续操作，弹窗保留并等待当前回报" : "关闭";
-    const title = active ? `${opening ? "一键开箱" : "一键出售仓库"} · ${preview ? "预览确认" : working ? "执行过程" : "详细结果"}` : "库存操作提示";
+    const slots = opening ? null : freeListingSlots(batch.core);
+    const capacityProblem = !opening && (slots == null || selected.length > slots);
+    const title = `${opening ? "一键开箱" : "一键出售仓库"} · 预览确认`;
     const heading = dialog.querySelector("h2");
     if (heading.textContent !== title) heading.textContent = title;
-    const signature = JSON.stringify([batch.phase, batch.summary, inventoryTools.message, inventoryTools.currentKey, slots,
-      pending, rows.map((row) => [itemKey(row), row.status, row.reason, row.quantity, row.price, row.selected, row.estimatedNet, row.actualCoins, row.quantityError, row.gainedItems, row.grantedBuffs]), inventoryTools.logs.length]);
+    const signature = JSON.stringify([batch.summary, inventoryTools.message, inventoryTools.currentKey, slots, !!state.pendingTrade,
+      rows.map((row) => [itemKey(row), row.status, row.reason, row.quantity, row.price, row.selected, row.estimatedNet, row.quantityError])]);
     const panel = dialog.querySelector(".mwi-inventory-dialog-body");
     if (panel.dataset.signature !== signature) {
       const scroll = panel.scrollTop;
-      const log = panel.querySelector(".mwi-inventory-log");
-      const logScroll = log?.scrollTop || 0;
-      const logAtEnd = !log || log.scrollHeight - log.scrollTop - log.clientHeight < 20;
       const focusedAction = dialog.contains(document.activeElement) ? document.activeElement?.dataset?.inventoryBatch : null;
       const focusedRow = dialog.contains(document.activeElement) ? document.activeElement?.dataset?.inventoryRow : null;
       panel.dataset.signature = signature;
       const total = selected.reduce((sum, row) => sum + BigInt(opening ? row.quantity || 0 : row.estimatedNet || 0), 0n);
       panel.innerHTML = `${inventoryTools.message ? `<p role="alert">${escapeHtml(inventoryTools.message)}</p>` : ""}
-        ${active ? `<p class="mwi-inventory-summary" role="status">${escapeHtml(batch.summary)}</p>` : ""}
-        ${pending ? `<div class="mwi-inventory-pending" role="alert">${escapeHtml(pending.name)} 的结果待核对，已停止并保留保护，不会自动重试。请先核对${pending.mode === "open" ? "箱子、钥匙和开箱结果" : "我的挂单与成交记录"}。${!state.busy ? '<button type="button" data-inventory-batch="acknowledge">已核对：解除保护</button>' : ""}</div>` : ""}
-        ${preview ? `<p>确认前不会执行；已选 ${selected.length} 项 · ${opening ? "本次开启" : "全部成交后预计税后"} ${total.toLocaleString("zh-CN")}${opening ? " 个" : ` · 剩余槽位 ${slots ?? "未知"}`}${capacityProblem ? "；槽位不足，请减少选择" : ""}</p>
-        <div class="mwi-inventory-grid">${rows.map((row, index) => `<button type="button" class="mwi-inventory-tile" data-inventory-row="${index}" data-current="${row === current}" aria-label="${escapeHtml(row.name)}" aria-pressed="${!!row.selected}" title="${escapeHtml(row.reason || "")}">${iconMarkup(row)}<span class="mwi-inventory-check">${row.selected ? "✓" : ""}</span><span class="mwi-inventory-count">${itemQuantityText(row.quantity)}</span></button>`).join("")}</div>` : ""}
-        <div class="mwi-inventory-detail-list">${rows.map((row) => `<article data-status="${row.status}"><div><strong>${escapeHtml(row.name)}</strong> × ${Number(row.quantity || 0).toLocaleString("zh-CN")} <b class="mwi-inventory-status">${inventoryStatus(row)}</b></div>
-          ${!opening && row.price ? `<div>单价 ${row.price.toLocaleString("zh-CN")} · 全部成交后预计税后 ${row.estimatedNet?.toLocaleString("zh-CN") ?? "—"}${row.actualCoins != null ? ` · 已确认实收 ${row.actualCoins.toLocaleString("zh-CN")}` : ""}</div>` : ""}
-          <div>${escapeHtml(row.reason || "等待读取")}</div>${row.quantityError ? `<div role="alert">${escapeHtml(row.quantityError)}</div>` : ""}
-          ${row.gainedItems?.length || row.grantedBuffs?.length ? `<div class="mwi-inventory-rewards">获得：${escapeHtml(inventoryRewards(row))}</div>` : ""}</article>`).join("")}</div>
-        ${inventoryTools.logs.length && active ? `<h3>过程记录</h3><ol class="mwi-inventory-log" aria-label="批量操作过程记录">${inventoryTools.logs.map((entry) => `<li><time>${entry.time}</time> ${escapeHtml(entry.text)}</li>`).join("")}</ol>` : ""}
-        <div class="mwi-inventory-actions">${working ? `<button type="button" data-inventory-batch="stop" ${batch.stopped ? "disabled" : ""}>${batch.stopped ? "正在停止，等待当前回报…" : "停止后续操作"}</button>` : '<button type="button" data-inventory-batch="close">关闭</button>'}
-        ${preview ? `<button type="button" data-inventory-batch="quantity" ${current?.status === "ready" ? "" : "disabled"}>修改 ${escapeHtml(current?.name || "当前物品")} 数量</button><button type="button" class="mwi-inventory-confirm" data-inventory-batch="confirm" ${!selected.length || capacityProblem || pending || selected.some((row) => row.quantityError) ? "disabled" : ""}>确认${opening ? "开箱" : "上架"} ${selected.length} 项</button>` : ""}</div>`;
+        <p class="mwi-inventory-summary">确认前不会执行；已选 ${selected.length} 项 · ${opening ? "本次开启" : "全部成交后预计税后"} ${total.toLocaleString("zh-CN")}${opening ? " 个" : ` · 剩余槽位 ${slots ?? "未知"}`}${capacityProblem ? "；槽位不足，请减少选择" : ""}</p>
+        <div class="mwi-inventory-grid">${rows.map((row, index) => `<button type="button" class="mwi-inventory-tile" data-inventory-row="${index}" data-current="${row === current}" aria-label="${escapeHtml(row.name)}" aria-pressed="${!!row.selected}" title="${escapeHtml(row.reason || "")}">${iconMarkup(row)}<span class="mwi-inventory-check">${row.selected ? "✓" : ""}</span><span class="mwi-inventory-count">${itemQuantityText(row.quantity)}</span></button>`).join("")}</div>
+        ${current ? `<div class="mwi-inventory-detail"><strong>${escapeHtml(current.name)}</strong> × ${current.quantity || 0}${!opening && current.price ? ` · 单价 ${current.price.toLocaleString("zh-CN")} · 预计税后 ${current.estimatedNet?.toLocaleString("zh-CN") || "—"}` : ""}<div>${escapeHtml(current.reason || "")}</div>${current.quantityError ? `<div role="alert">${escapeHtml(current.quantityError)}</div>` : ""}</div>` : ""}
+        <p role="status">${escapeHtml(batch.summary)}</p>
+        <div class="mwi-inventory-actions"><button type="button" data-inventory-batch="close">取消</button><button type="button" data-inventory-batch="quantity" ${current?.status === "ready" ? "" : "disabled"}>修改数量</button><button type="button" class="mwi-inventory-confirm" data-inventory-batch="confirm" ${!selected.length || capacityProblem || state.pendingTrade || selected.some((row) => row.quantityError) ? "disabled" : ""}>确认${opening ? "开箱" : "上架"} ${selected.length} 项</button></div>`;
       panel.scrollTop = scroll;
-      const nextLog = panel.querySelector(".mwi-inventory-log");
-      if (nextLog) nextLog.scrollTop = logAtEnd ? nextLog.scrollHeight : logScroll;
       panel.querySelectorAll("[data-inventory-row]").forEach((button) => button.addEventListener("click", () => {
         const row = batch.rows[Number(button.dataset.inventoryRow)];
         inventoryTools.currentKey = itemKey(row);
-        if (preview && row.status === "ready") {
+        if (row.status === "ready") {
           row.selected = !row.selected;
           if (row.selected) inventoryTools.selected.set(itemKey(row), { itemHrid: row.itemHrid, enhancementLevel: 0, name: row.name, iconHref: row.iconHref, count: 0 });
           else inventoryTools.selected.delete(itemKey(row));
@@ -2216,12 +2230,9 @@
         renderInventoryOperation();
       }));
       panel.querySelectorAll("[data-inventory-batch]").forEach((button) => button.addEventListener("click", () => {
-        const action = button.dataset.inventoryBatch;
-        if (action === "confirm") executeBatch();
-        if (action === "quantity") editInventoryQuantity();
-        if (action === "stop") stopBatch();
-        if (action === "close") closeInventoryDialog();
-        if (action === "acknowledge") acknowledgePendingTrade();
+        if (button.dataset.inventoryBatch === "confirm") executeBatch();
+        if (button.dataset.inventoryBatch === "quantity") editInventoryQuantity();
+        if (button.dataset.inventoryBatch === "close") closeInventoryDialog();
       }));
       if (focusedAction) panel.querySelector(`[data-inventory-batch="${focusedAction}"]`)?.focus({ preventScroll: true });
       else if (focusedRow != null) panel.querySelector(`[data-inventory-row="${focusedRow}"]`)?.focus({ preventScroll: true });
@@ -2503,7 +2514,6 @@
       #${INVENTORY_DIALOG_ID}::backdrop{background:rgba(0,0,0,.62)}
       #${INVENTORY_DIALOG_ID}>header{display:flex;align-items:center;justify-content:space-between;gap:10px;flex:none;padding:10px 12px;border-bottom:1px solid #536488}
       #${INVENTORY_DIALOG_ID} h2{font-size:16px;margin:0}
-      #${INVENTORY_DIALOG_ID} h3{font-size:13px;margin:10px 0 5px}
       #${INVENTORY_DIALOG_ID} button{box-sizing:border-box;min-height:30px;padding:4px 8px;border:1px solid #738ab3;border-radius:5px;background:#344a79;color:#fff;font:inherit;cursor:pointer;touch-action:manipulation}
       #${INVENTORY_DIALOG_ID} button:disabled{opacity:.45;cursor:default}
       #${INVENTORY_DIALOG_ID} [data-inventory-dialog-close]{flex:none;min-width:32px;font-size:20px;line-height:1}
@@ -2513,18 +2523,15 @@
       #${INVENTORY_DIALOG_ID} .mwi-sale-icon{display:grid;place-items:center;width:28px;height:28px;flex:none}
       #${INVENTORY_DIALOG_ID} .mwi-sale-icon svg{width:100%;height:100%}
       #${INVENTORY_DIALOG_ID} .mwi-inventory-summary{margin:0 0 8px;color:#e8ca8f}
-      #${INVENTORY_DIALOG_ID} .mwi-inventory-detail-list{display:grid;gap:6px}
-      #${INVENTORY_DIALOG_ID} article{padding:7px 9px;border:1px solid #54678e;border-radius:5px;background:#202c4d}
-      #${INVENTORY_DIALOG_ID} article[data-status="success"]{border-color:#80bf91}
-      #${INVENTORY_DIALOG_ID} article[data-status="skipped"],#${INVENTORY_DIALOG_ID} article[data-status="uncertain"]{border-color:#dd9a75}
-      #${INVENTORY_DIALOG_ID} .mwi-inventory-status{display:inline-block;margin-left:6px;color:#ffd98a}
-      #${INVENTORY_DIALOG_ID} .mwi-inventory-rewards{color:#a9dfb5}
-      #${INVENTORY_DIALOG_ID} .mwi-inventory-pending{padding:8px;margin:6px 0;border:1px solid #dd9a75;border-radius:5px;color:#ffd7b4}
-      #${INVENTORY_DIALOG_ID} .mwi-inventory-log{max-height:25vh;overflow:auto;overscroll-behavior:contain;margin:0;padding:5px 8px 5px 30px;border:1px solid #536488;border-radius:5px;font-size:11px}
-      #${INVENTORY_DIALOG_ID} time{color:#a8bddf}
       #${INVENTORY_DIALOG_ID} .mwi-inventory-actions{position:sticky;bottom:-10px;z-index:3;background:#17243f;padding:8px 0 3px}
       #${INVENTORY_DIALOG_ID} .mwi-inventory-confirm{flex:1;background:#346444;border-color:#80bf91}
       @media(max-width:580px){#${INVENTORY_DIALOG_ID}{--mwi-inventory-size:44px;font-size:12px}#${INVENTORY_DIALOG_ID} .mwi-inventory-dialog-body{padding:8px}#${INVENTORY_DIALOG_ID}>header{padding:8px}#${INVENTORY_DIALOG_ID} h2{font-size:14px}}
+      #${INVENTORY_NOTICE_ID}{position:fixed;top:calc(env(safe-area-inset-top,0px) + 12px);left:50%;transform:translateX(-50%);z-index:2147483647;box-sizing:border-box;width:min(340px,calc(100vw - 24px));padding:7px 44px 7px 10px;border:1px solid #a5b6e9;border-radius:3px;background:rgba(54,73,131,.97);box-shadow:inset 0 0 0 2px #ffffff13,0 3px 12px #0006;color:#f3f5ff;text-align:center;font:13px/1.45 system-ui,-apple-system,sans-serif;overflow-wrap:anywhere}
+      #${INVENTORY_NOTICE_ID} strong{display:block;font-weight:600}
+      #${INVENTORY_NOTICE_ID}[data-warning="true"]{border-color:#e2b781}
+      #${INVENTORY_NOTICE_ID} button{font:inherit;cursor:pointer;touch-action:manipulation;border:1px solid #9badde;border-radius:3px;background:#344a79;color:#fff;padding:2px 4px}
+      #${INVENTORY_NOTICE_ID} .mwi-inventory-notice-close{position:absolute;right:4px;top:4px;min-width:30px;min-height:28px;padding:2px}
+      #${INVENTORY_NOTICE_ID} button:disabled{opacity:.55;cursor:default}
     `;
     if (!style.isConnected) document.head.appendChild(style);
   }
@@ -3070,9 +3077,7 @@
         inventoryTools.message = "";
         inventoryTools.currentKey = "";
         inventoryTools.dialogOpen = false;
-        inventoryTools.logs = [];
-        inventoryTools.snapshots.clear();
-        inventoryTools.lastSummary = "";
+        clearInventoryNotice();
         loadState();
         render();
       }
