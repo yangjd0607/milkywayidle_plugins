@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MWI 战利品待售队列 - 智能出售
 // @namespace    https://github.com/yangjd0607/milkywayidle_plugins/battle-loot-sale
-// @version      20261226.0.10.24
+// @version      20261227.0.10.25
 // @author       NoTimeee
 // @description  自动获取战斗战利品，按排队比例智能出售；战利品默认全选，库存手动或按分类选择；开箱结果消息提醒。
 // @license      MIT
@@ -63,7 +63,7 @@
   "use strict";
 
   if (launcherId) document.getElementById(launcherId)?.setAttribute("data-started", "true");
-  const VERSION = "20261226.0.10.24";
+  const VERSION = "20261227.0.10.25";
   const INSTANCE_ATTRIBUTE = "data-mwi-battle-loot-smart-sale";
   if (document.documentElement.hasAttribute(INSTANCE_ATTRIBUTE)) return;
   document.documentElement.setAttribute(INSTANCE_ATTRIBUTE, VERSION);
@@ -165,6 +165,7 @@
   };
 
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const waitBetweenBatchItems = () => sleep(2000 + 1 + Math.floor(Math.random() * 300));
 
   function getCharacterKey() {
     try {
@@ -1028,7 +1029,7 @@
           try { assertTradeSession(); } catch (_) { batch.stopped = true; break; }
         }
         renderBatchPanel();
-        if (!batch.stopped && index < rows.length - 1) await sleep(2000);
+        if (!batch.stopped && index < rows.length - 1) await waitBetweenBatchItems();
       }
     } finally {
       if (batch.source === "inventory") {
@@ -1233,7 +1234,7 @@
     batch.summary = "正在逐项开箱；请勿同时手动开箱、出售或使用其他批量脚本。";
     render();
     try {
-      for (const row of rows) {
+      for (const [index, row] of rows.entries()) {
         if (batch.stopped) break;
         try {
           assertGameSession();
@@ -1254,7 +1255,7 @@
           try { assertGameSession(); } catch (_) { batch.stopped = true; break; }
         }
         renderBatchPanel();
-        if (!batch.stopped) await sleep(500);
+        if (!batch.stopped && index < rows.length - 1) await waitBetweenBatchItems();
       }
     } finally {
       finishInventoryOperation("开箱", rows);
