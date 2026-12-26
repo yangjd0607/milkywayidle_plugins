@@ -2,7 +2,7 @@
 // @name           MWI Profit Panel II - 收益2（多步冲泡）
 // @name:en        MWI Profit Panel II - Profit 2 (Multi-step Brewing)
 // @namespace      http://tampermonkey.net/mwi-profit-panel-2
-// @version        20261226.0.10.108
+// @version        20261227.0.10.109
 // @description    milkywayidle游戏利润插件，在右面板添加了根据当前市场数据计算出来的收益详情，掉落记录展示了掉落详情
 // @description:en The milkywayidle game profit plugin adds profit details calculated based on current market data to the right panel, and the drop log displays drop details.
 // @author       MengLan、Q7
@@ -767,17 +767,17 @@
     }
     let _cachedGamePageInstance = null;
     let _pageBridgeInjected = false;
-    const PAGE_BRIDGE_VERSION = '6';
+    const PAGE_BRIDGE_VERSION = '7';
     const PAGE_BRIDGE_EVENT = 'mwi-profit2:go-to-action-v3';
     const PAGE_BRIDGE_I18N_EVENT = 'mwi-profit2:get-i18n-v4';
     const PAGE_BRIDGE_ASSETS_EVENT = 'mwi-profit2:get-assets-v5';
     const PAGE_BRIDGE_SOURCE = `(function(){
 var rootEl=document.documentElement;
-if(window.__MWIProfitPanel2_BridgeV3&&window.__MWIProfitPanel2_BridgeV3.version>=6){
-  if(rootEl){rootEl.dataset.mwiProfit2BridgeReady='1';rootEl.dataset.mwiProfit2BridgeVer='6';}
+if(window.__MWIProfitPanel2_BridgeV3&&window.__MWIProfitPanel2_BridgeV3.version>=7){
+  if(rootEl){rootEl.dataset.mwiProfit2BridgeReady='1';rootEl.dataset.mwiProfit2BridgeVer='7';}
   return;
 }
-if(rootEl){rootEl.dataset.mwiProfit2BridgeReady='1';rootEl.dataset.mwiProfit2BridgeVer='6';}
+if(rootEl){rootEl.dataset.mwiProfit2BridgeReady='1';rootEl.dataset.mwiProfit2BridgeVer='7';}
 function isLiveGame(g,market){
   if(!g||typeof g[market?'handleGoToMarketplace':'handleGoToAction']!=='function')return false;
   if(g._isMounted===false)return false;
@@ -1255,8 +1255,28 @@ function exportAssetsToDom(){
   }
   return false;
 }
+function exportItemTooltipsToDom(){
+  var tips=document.querySelectorAll('[class*="ItemTooltipText_itemTooltipText__"]');
+  for(var i=0;i<tips.length;i++){
+    var el=tips[i];
+    if(el.closest('[id*="profit-tooltip"],.income-panel,.mwi-profit2-panel'))continue;
+    var fiber=extractElementHandles(el).fiber;
+    var identity=null;
+    for(var depth=0;fiber&&depth<60;depth++,fiber=fiber.return){
+      var props=fiber.stateNode&&fiber.stateNode.props;
+      if(!props||typeof props.itemHrid!=='string')props=fiber.memoizedProps;
+      if(props&&typeof props.itemHrid==='string'&&props.itemHrid.indexOf('/items/')===0){
+        identity={itemHrid:props.itemHrid,enhancementLevel:Number(props.enhancementLevel||0)};
+        break;
+      }
+    }
+    if(identity)el.dataset.mwiProfit2TooltipItem=JSON.stringify(identity);
+    else delete el.dataset.mwiProfit2TooltipItem;
+  }
+  if(document.documentElement)document.documentElement.dataset.mwiProfit2ItemTooltipsAck='ok';
+}
 window.__MWIProfitPanel2_BridgeV3={
-  version:6,
+  version:7,
   findGame:function(){var r=findActionRunner();return r&&r.game?r.game:null;},
   goToAction:function(h,c){return navigateTo(h,c,false);},
   goToMarketplace:function(h){return navigateTo(h,0,true);},
@@ -1265,11 +1285,13 @@ window.__MWIProfitPanel2_BridgeV3={
   exportTranslationsToDom:exportTranslationsToDom,
   getGameAssets:extractGameAssets,
   exportAssetsToDom:exportAssetsToDom,
+  exportItemTooltipsToDom:exportItemTooltipsToDom,
   diagnose:collectDiag
 };
 document.addEventListener('mwi-profit2:go-to-action-v3',runFromDataset);
 document.addEventListener('mwi-profit2:get-i18n-v4',exportTranslationsToDom);
 document.addEventListener('mwi-profit2:get-assets-v5',exportAssetsToDom);
+document.addEventListener('mwi-profit2:get-item-tooltips-v7',exportItemTooltipsToDom);
 extractGameAssets();
 setTimeout(function(){findActionRunner();extractGameAssets();},1000);
 setTimeout(function(){findActionRunner();extractGameAssets();},3500);
@@ -3455,12 +3477,12 @@ setTimeout(function(){findActionRunner();extractGameAssets();},3500);
       }
     }
 
-    function ProfitCaculation(action, marketJson, simulateScrolls = false) {
+    function ProfitCaculation(action, marketJson, simulateScrolls = false, priceModes = {}) {
       const isProduction = action.inputItems?.length > 0;
       const actionHrid = action.hrid;
       const actionType = action.actionTypeHrid || action.type || (action.hrid ? `/action_types/${action.hrid.split('/')[2]}` : '');
-      const buyMode = globals.profitSettings.materialPriceMode || 'bid';
-      const sellMode = globals.profitSettings.productPriceMode || 'ask';
+      const buyMode = priceModes.buyMode || globals.profitSettings.materialPriceMode || 'bid';
+      const sellMode = priceModes.sellMode || globals.profitSettings.productPriceMode || 'ask';
 
       // 检查当前动作分类是否配置了指定装配模拟 (Loadout Simulation)
       let selectedLoadout = null;
@@ -4073,7 +4095,7 @@ setTimeout(function(){findActionRunner();extractGameAssets();},3500);
 
     // Automatic brewing cards use the upstream steady-state evaluator.
     // Only upgradeItemHrid is expanded; ordinary ingredients stay market inputs.
-    function getBrewingProfitEntries(actions, marketJson) {
+    function getBrewingProfitEntries(actions, marketJson, priceModes = {}, targetItemHrid = null) {
       const byItem = new Map();
       const results = new Map();
       for (const action of actions) {
@@ -4081,11 +4103,12 @@ setTimeout(function(){findActionRunner();extractGameAssets();},3500);
         if (output?.itemHrid && output.count > 0) byItem.set(output.itemHrid, action);
       }
       const getStepResult = action => {
-        if (!results.has(action.hrid)) results.set(action.hrid, ProfitCaculation(action, marketJson, true));
+        if (!results.has(action.hrid)) results.set(action.hrid, ProfitCaculation(action, marketJson, true, priceModes));
         return results.get(action.hrid);
       };
       const entries = [];
       for (const action of actions) {
+        if (targetItemHrid && action.outputItems?.[0]?.itemHrid !== targetItemHrid) continue;
         const single = getStepResult(action);
         entries.push({ action, chain: [action], result: single });
         const chain = [action];
@@ -4101,8 +4124,8 @@ setTimeout(function(){findActionRunner();extractGameAssets();},3500);
             maxPossibleSteps: getMaxStepsForAction(action.hrid, 'upgrade_only'),
             scope: 'upgrade_only',
             buySet: new Set(),
-            buyMode: globals.profitSettings.materialPriceMode || 'bid',
-            sellMode: globals.profitSettings.productPriceMode || 'ask',
+            buyMode: priceModes.buyMode || globals.profitSettings.materialPriceMode || 'bid',
+            sellMode: priceModes.sellMode || globals.profitSettings.productPriceMode || 'ask',
             prodByItem: byItem,
             getStepResult,
             singleStepRes: single
@@ -4803,15 +4826,15 @@ setTimeout(function(){findActionRunner();extractGameAssets();},3500);
      * @param {object} config { id, actionHrid, steps, scope, buyFromMarket, autoOptimize }
      * @param {object} marketJson 市场行情对象
      */
-    function calculateMultiStepProfit(config, marketJson) {
+    function calculateMultiStepProfit(config, marketJson, priceModes = {}) {
       if (!config?.actionHrid || !marketJson?.market) return null;
       const actionMap = globals.initClientData_actionDetailMap;
       const rootAction = actionMap?.[config.actionHrid];
       if (!rootAction) return null;
       const targetItemHrid = rootAction.outputItems?.[0]?.itemHrid;
       if (!targetItemHrid) return null;
-      const buyMode = globals.profitSettings?.materialPriceMode || 'bid';
-      const sellMode = globals.profitSettings?.productPriceMode || 'ask';
+      const buyMode = priceModes.buyMode || globals.profitSettings?.materialPriceMode || 'bid';
+      const sellMode = priceModes.sellMode || globals.profitSettings?.productPriceMode || 'ask';
       const scope = config.scope === 'with_materials' ? 'with_materials' : 'upgrade_only';
       const maxPossibleSteps = getMaxStepsForAction(rootAction.hrid, scope);
       const configuredSteps = config.steps === 0 || config.steps === 'all' ? 0 : Math.max(1, parseInt(config.steps, 10) || 2);
@@ -4822,7 +4845,7 @@ setTimeout(function(){findActionRunner();extractGameAssets();},3500);
       const getStepResult = act => {
         let res = stepCalcCache.get(act.hrid);
         if (!res) {
-          res = ProfitCaculation(act, marketJson, true);
+          res = ProfitCaculation(act, marketJson, true, priceModes);
           stepCalcCache.set(act.hrid, res);
         }
         return res;
@@ -5487,6 +5510,222 @@ setTimeout(function(){findActionRunner();extractGameAssets();},3500);
         endValuationCache();
       }
       return actionTypesHtml.join('');
+    }
+
+    const NATIVE_ITEM_TOOLTIP_SELECTOR = '[class*="ItemTooltipText_itemTooltipText__"]';
+    const ITEM_PROFIT_BLOCK_CLASS = 'mwi-profit2-native-item-profit';
+    const nativeItemProfitCache = new Map();
+    let nativeItemProfitRefresh = null;
+
+    function isNativeItemTooltip(el) {
+      return el?.matches?.(NATIVE_ITEM_TOOLTIP_SELECTOR) &&
+        !el.closest('[id*="profit-tooltip"], .income-panel, .mwi-profit2-panel');
+    }
+    function getHoverActionItemHrid(action) {
+      if (action.targetItemHrid) return action.targetItemHrid;
+      if (action.outputItems?.length) return action.outputItems[0].itemHrid;
+      if (ACTION_ICON_ITEM_OVERRIDES[action.hrid]) return ACTION_ICON_ITEM_OVERRIDES[action.hrid];
+      if (action.dropTable?.length === 1) return action.dropTable[0].itemHrid;
+      return null;
+    }
+    function getNativeItemProfitCandidates(itemHrid, marketJson) {
+      const settings = globals.profitSettings;
+      const candidates = [];
+      const seen = new Set();
+      for (const category of settings.actionCategories || []) {
+        if (category === 'multi_step') {
+          for (const config of settings.multiStepItems || []) {
+            const action = globals.initClientData_actionDetailMap[config.actionHrid];
+            if (action?.outputItems?.[0]?.itemHrid === itemHrid) candidates.push({ action, config });
+          }
+          continue;
+        }
+        const isAlchemy = category.startsWith('alchemy');
+        const subtype = category.startsWith('alchemy_') ? category.slice(8) : null;
+        const actions = isAlchemy ? getAlchemyActions(subtype) : getActionsByType(category);
+        for (const action of actions) {
+          if (getHoverActionItemHrid(action) !== itemHrid || seen.has(action.hrid)) continue;
+          if (!isAlchemy && processingCategory[action.type] && action.category &&
+              ![...processingCategory[action.type], ...(settings.subCategories || [])].includes(action.category)) continue;
+          if (isAlchemy) {
+            const subSettings = subtype ? settings[`alchemy${subtype[0].toUpperCase()}${subtype.slice(1)}`] : null;
+            const filter = subSettings || {
+              hideNegativeProfit: settings.alchemyHideNegativeProfit,
+              minProfitFilter: settings.alchemyMinProfitFilter,
+              minProfitValue: settings.alchemyMinProfitValue
+            };
+            // Match card visibility using the panel's current mode. The two
+            // quoted scenarios below never alter that mode or its settings.
+            const current = ProfitCaculation(action, marketJson, true);
+            if (filter.hideNegativeProfit !== false && current.profitPerDay < 0) continue;
+            if (filter.minProfitFilter !== false && current.profitPerDay < (filter.minProfitValue ?? 10) * 1000000) continue;
+          }
+          seen.add(action.hrid);
+          if (category === 'brewing' && candidates.some(candidate => candidate.brewingActions === actions)) continue;
+          candidates.push({ action, brewingActions: category === 'brewing' ? actions : null, isAlchemy });
+        }
+      }
+      return candidates;
+    }
+    function formatNativeItemProfit(itemHrid) {
+      const item = globals.initClientData_itemDetailMap[itemHrid];
+      if (!item || item.equipmentDetail || ['/item_categories/equipment', '/item_categories/charm'].includes(item.categoryHrid)) return '';
+      const marketJson = globals.freshnessMarketJson;
+      if (!marketJson?.market || !globals.characterId || !globals.initCharacterData_characterSkills?.length) return '';
+      if (nativeItemProfitCache.has(itemHrid)) return nativeItemProfitCache.get(itemHrid);
+      clearProfitCalculationCache();
+      beginValuationCache(marketJson);
+      let html = '';
+      try {
+        const candidates = getNativeItemProfitCandidates(itemHrid, marketJson);
+        if (!candidates.length) {
+          if (nativeItemProfitCache.size >= 80) nativeItemProfitCache.clear();
+          nativeItemProfitCache.set(itemHrid, '');
+          return '';
+        }
+        const groups = [
+          { sellMode: 'ask', label: t('高买高卖', 'Buy Ask / Sell Ask') },
+          { sellMode: 'bid', label: t('高买低卖', 'Buy Ask / Sell Bid') }
+        ];
+        const missing = new Set();
+        const columns = groups.map(group => {
+          const priceModes = { buyMode: 'ask', sellMode: group.sellMode };
+          const rows = [];
+          for (const candidate of candidates) {
+            const { action, config, brewingActions, isAlchemy } = candidate;
+            const results = config ? [calculateMultiStepProfit(config, marketJson, priceModes)] : brewingActions
+              ? getBrewingProfitEntries(brewingActions, marketJson, priceModes, itemHrid).map(entry => entry.result)
+              : [ProfitCaculation(action, marketJson, true, priceModes)];
+            for (const result of results) {
+              if (!result || !Number.isFinite(result.profitPerDay)) continue;
+              for (const notice of result.scrollSimulationMissing || []) missing.add(notice);
+              const steps = result.actualStepCount || result.stepCount || 1;
+              const stepLabel = `${steps}${t('步', '-step')}`;
+              const alchemyLabel = isAlchemy ? ({ coinify: t('点金', 'Coinify'), decompose: t('分解', 'Decompose'), transmute: t('转化', 'Transmute') })[action.subType] : '';
+              const label = isAlchemy ? `${alchemyLabel} · ${result.catalystName || t('无催化剂', 'No catalyst')}`
+                : config ? `${t('自选', 'Custom')} ${stepLabel}` : stepLabel;
+              rows.push({ label, title: result.actionNames, profit: result.profitPerDay,
+                missing: result.scrollSimulationMissing?.length > 0 });
+            }
+          }
+          rows.sort((a, b) => b.profit - a.profit);
+          if (!rows.length) return '';
+          const best = rows[0].profit;
+          const complete = rows.every(row => !row.missing);
+          const tolerance = Math.max(1e-6, Math.abs(best) * Number.EPSILON * 16);
+          return `<div style="min-width:0;"><div style="font-weight:600; margin-bottom:3px;">${group.label}</div>${rows.map(row => {
+            const optimal = complete && Math.abs(row.profit - best) <= tolerance;
+            const title = escapeHtml(`${row.title} · ${Math.round(row.profit).toLocaleString()}/${t('天', 'day')}`);
+            return `<div style="display:flex; flex-wrap:wrap; justify-content:space-between; gap:2px 8px;${optimal ? 'color:#00ff00; font-weight:700;' : ''}" title="${title}"><span>${escapeHtml(row.label)}</span><span>${formatNumber(row.profit)}</span></div>`;
+          }).join('')}</div>`;
+        }).filter(Boolean);
+        if (columns.length) html = `<div style="font-weight:600; margin-bottom:5px;">${t('日利 · 收益2', 'Profit/day · Profit 2')}</div><div style="display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px;">${columns.join('')}</div>${missing.size ? `<div style="margin-top:4px; color:#ffd54f;">${t('部分卷轴数据未就绪，暂按当前状态', 'Some scroll data unavailable; using current state')}</div>` : ''}`;
+      } finally {
+        endValuationCache();
+      }
+      if (nativeItemProfitCache.size >= 80) nativeItemProfitCache.clear();
+      nativeItemProfitCache.set(itemHrid, html);
+      return html;
+    }
+    function syncNativeItemTooltipIdentities(tips) {
+      for (const tip of tips) delete tip.dataset.mwiProfit2TooltipItem;
+      ensurePageBridge();
+      const root = document.documentElement;
+      delete root.dataset.mwiProfit2ItemTooltipsAck;
+      try {
+        const page = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
+        if (typeof page.__MWIProfitPanel2_BridgeV3?.exportItemTooltipsToDom === 'function') {
+          page.__MWIProfitPanel2_BridgeV3.exportItemTooltipsToDom();
+          return;
+        }
+        page.document.dispatchEvent(new page.Event('mwi-profit2:get-item-tooltips-v7'));
+      } catch (_) {}
+      if (root.dataset.mwiProfit2ItemTooltipsAck !== 'ok') {
+        const runner = document.createElement('script');
+        runner.textContent = 'window.__MWIProfitPanel2_BridgeV3?.exportItemTooltipsToDom?.();';
+        (document.head || root).appendChild(runner);
+        runner.remove();
+      }
+    }
+    function readNativeItemTooltipIdentity(tip) {
+      try {
+        const identity = JSON.parse(tip.dataset.mwiProfit2TooltipItem || 'null');
+        if (identity?.itemHrid && Number.isFinite(identity.enhancementLevel)) return identity;
+      } catch (_) {}
+      // If the page bridge is unavailable, require an exact, unique native
+      // title match. Never infer HRIDs from a partial name or a hovered icon.
+      const title = tip.querySelector('[class*="ItemTooltipText_name__"]');
+      const name = title?.firstElementChild?.textContent?.trim();
+      if (!name) return null;
+      const matches = Object.keys(globals.initClientData_itemDetailMap).filter(hrid => getItemName(hrid) === name);
+      if (matches.length !== 1) return null;
+      const levelText = title.children[1]?.textContent?.trim();
+      if (levelText && !/^\+\d+$/.test(levelText)) return null;
+      return { itemHrid: matches[0], enhancementLevel: levelText ? Number(levelText.slice(1)) : 0 };
+    }
+    function refreshNativeItemProfitTooltips() {
+      nativeItemProfitRefresh = null;
+      const tips = [...document.querySelectorAll(NATIVE_ITEM_TOOLTIP_SELECTOR)].filter(isNativeItemTooltip);
+      if (!tips.length) return;
+      syncNativeItemTooltipIdentities(tips);
+      for (const tip of tips) {
+        const block = [...tip.children].find(child => child.classList.contains(ITEM_PROFIT_BLOCK_CLASS));
+        const identity = readNativeItemTooltipIdentity(tip);
+        let html = '';
+        try {
+          if (identity?.enhancementLevel === 0) html = formatNativeItemProfit(identity.itemHrid);
+        } catch (err) {
+          console.warn('[MWI Profit Panel 2] Item profit tooltip unavailable:', err);
+        }
+        if (!html) {
+          block?.remove();
+          continue;
+        }
+        const section = block || document.createElement('div');
+        if (section.innerHTML !== html) section.innerHTML = html;
+        if (!block) {
+          section.className = ITEM_PROFIT_BLOCK_CLASS;
+          section.style.cssText = 'border-top:1px solid #7776; margin-top:8px; padding-top:6px; min-width:min(260px,75vw); overflow-wrap:anywhere; font-size:12px; line-height:1.5;';
+          tip.appendChild(section);
+        }
+      }
+    }
+    function scheduleNativeItemProfitRefresh() {
+      if (nativeItemProfitRefresh === null) nativeItemProfitRefresh = requestAnimationFrame(refreshNativeItemProfitTooltips);
+    }
+    function setupNativeItemProfitTooltips() {
+      const start = () => {
+        const observer = new MutationObserver(records => {
+          for (const record of records) {
+            const target = record.target.nodeType === 1 ? record.target : record.target.parentElement;
+            if (target?.closest(`.${ITEM_PROFIT_BLOCK_CLASS}`)) continue;
+            // Ignore our own inserted section, avoiding an observer/render loop.
+            const changed = [...record.addedNodes, ...record.removedNodes];
+            if (changed.length && changed.every(node => node.nodeType === 1 && node.classList.contains(ITEM_PROFIT_BLOCK_CLASS))) continue;
+            if (isNativeItemTooltip(target?.closest(NATIVE_ITEM_TOOLTIP_SELECTOR)) || changed.some(node =>
+              node.nodeType === 1 && (isNativeItemTooltip(node) || [...node.querySelectorAll(NATIVE_ITEM_TOOLTIP_SELECTOR)].some(isNativeItemTooltip)))) {
+              scheduleNativeItemProfitRefresh();
+              return;
+            }
+          }
+        });
+        observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+        scheduleNativeItemProfitRefresh();
+      };
+      if (document.body) start();
+      else document.addEventListener('DOMContentLoaded', start, { once: true });
+      const invalidate = () => {
+        nativeItemProfitCache.clear();
+        if ([...document.querySelectorAll(NATIVE_ITEM_TOOLTIP_SELECTOR)].some(isNativeItemTooltip)) scheduleNativeItemProfitRefresh();
+      };
+      globals.subscribe((key, value) => {
+        if (key.startsWith('initCharacterData_') || key.startsWith('initClientData_') ||
+            ['profitSettings', 'characterId', 'characterLoadoutMap', 'activeTaskActionHrids', 'characterQuestMap',
+              'freshnessMarketJson', 'officialMarketValues', 'isZHInGameSetting'].includes(key) ||
+            key === 'hasMarketItemUpdate' && value) invalidate();
+      });
+      addEventListener('officialMarketDataCache', invalidate);
+      addEventListener('officialMarketValuesCache', invalidate);
     }
 
     /**
@@ -9414,6 +9653,7 @@ setTimeout(function(){findActionRunner();extractGameAssets();},3500);
         globals.enhancementLevelTotalBonusMultiplierTable = obj.enhancementLevelTotalBonusMultiplierTable;
       }
     }
+    setupNativeItemProfitTooltips();
     hookWS();
     preFetchData();
     GM_addStyle(GM_getResourceText("bootstrapCSS"));
