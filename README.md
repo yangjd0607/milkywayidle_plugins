@@ -2,7 +2,7 @@
 
 ## 战利品待售队列 · 智能出售
 
-当前版本：**20261227.0.10.25**。
+当前版本：**20261227.0.10.26**。
 
 **[点击安装／订阅自动更新](https://raw.githubusercontent.com/yangjd0607/milkywayidle_plugins/master/outputs/MWI-Battle-Loot-Sale-Queue.user.js)**
 

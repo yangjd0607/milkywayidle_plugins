@@ -91,7 +91,7 @@
 
 ## 战利品待售队列 · 智能出售
 
-- 当前交付：`outputs/MWI-Battle-Loot-Sale-Queue.user.js`，版本 `20261227.0.10.25`；说明：`outputs/MWI-Battle-Loot-Sale-Queue-使用说明.md`。
+- 当前交付：`outputs/MWI-Battle-Loot-Sale-Queue.user.js`，版本 `20261227.0.10.26`；说明：`outputs/MWI-Battle-Loot-Sale-Queue-使用说明.md`。
 - 用户原版基线为 NoTimeee `0.15.0`，未经修改归档 `outputs/upstream/MWI-Battle-Loot-Sale-Queue-0.15.0.user.js`；SHIIN `2.0.1` 参考源码归档 `outputs/upstream/MWI-Batch-Inventory-Actions-2.0.1.user.js`。保留 MIT 许可与署名。发布至 `yangjd0607/milkywayidle_plugins` 的 `master`，保留独立名称、namespace、固定 GitHub Raw 更新地址；安装时停用原版和旧副本，保留仓库其他插件。
 - 队列只收集普通（强化等级0）可交易战斗掉落；背包原工具条位置保留一键开箱和一键出售仓库，不增加购买功能。背包库存选择独立于战利品选择，不把普通仓库物品或开箱产出当作战斗掉落入队。
 - `.13` 取消“右一总量＜T”的独立右卖分支和设置，旧T值不再载入或生效，不新增Q。P＞右一时挂P；P＝右一时仅当当前显示左一同价档数量≥当前显示右一同价档数量×R才挂右一，否则原左一排队。R默认80%，可配置并按角色保存，包含等号。P＜右一、缺少卖一或必要精确数据时跳过并说明原因。
@@ -134,3 +134,5 @@
 - `.24` 私有dialog仅用于提交前预览，支持showModal和取消；确认后关闭，执行／结果改为独立body消息节点，固定上方居中（left50%+translateX），适应安全区和窄屏。消息DOM按签名更新，普通结果10秒、异常15秒，未知结果保留人工核对入口；进度消息提供停止后续按钮，等待当前回报。只统计本次确认项，准备和执行不存储／展示过程日志。所有交易仍须确认及复核，未知不自动重试；最小检查仅语法，未进行游戏内验证。
 
 - `.25` 统一批量开箱、战利品上架及仓库出售的项间等待：当前项处理完后，若还有下一项且未停止，等待2000ms加均匀随机整数1–300ms（2001–2300ms）再继续。共用waitBetweenBatchItems，不改查价读取间隔、回报等待和库存复核；最后一项不额外等待，停止／结果未知仍立即停止后续。仅需脚本语法检查。
+
+- `.26` 修复空队列默认图标未居中：默认图钉由emoji改为18px内联SVG，使用居中的24×24 viewBox和display:block，悬浮图标容器line-height设1，避开手机emoji字体基线／行高偏移。30px按钮和拖动定位不变；只需语法检查，未进行手机像素实测。

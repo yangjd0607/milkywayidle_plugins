@@ -1,6 +1,6 @@
 # 战利品待售队列 · 智能出售
 
-版本：`20261227.0.10.25`。安装文件：`MWI-Battle-Loot-Sale-Queue.user.js`。
+版本：`20261227.0.10.26`。安装文件：`MWI-Battle-Loot-Sale-Queue.user.js`。
 
 [GitHub 安装／自动更新](https://raw.githubusercontent.com/yangjd0607/milkywayidle_plugins/master/outputs/MWI-Battle-Loot-Sale-Queue.user.js) · [jsDelivr](https://cdn.jsdelivr.net/gh/yangjd0607/milkywayidle_plugins@master/outputs/MWI-Battle-Loot-Sale-Queue.user.js) · [Fastly](https://fastly.jsdelivr.net/gh/yangjd0607/milkywayidle_plugins@master/outputs/MWI-Battle-Loot-Sale-Queue.user.js)
 
@@ -120,3 +120,5 @@ R默认80%，可设非负百分比，按角色保存。旧T值不再载入、显
 `.24` 最小手动确认：更新刷新后，库存仍只有三个入口，点击操作可打开独立预览，取消时不执行交易。若自行确认一项小量操作，预览应收起，页面中上方出现蓝色消息条，显示操作名称和“进度：0/1”，结束后变成成功／失败数量；没有详细过程列表、结果大弹窗或库存内明细区。仅通过语法检查，未在手机／桌面游戏中验证最终位置和真实回报。
 
 `.25` 每项开箱或出售处理完成后，继续下一项前等待2秒＋随机1–300毫秒，即2001–2300毫秒。批量开箱、战利品上架和仓库出售共用；最后一项不额外等待，停止后不开始下一项，结果未知仍停下待核对。查价和回报确认机制不变。本次通过语法检查，未游戏内测量时序；若自行处理两项，可观察首项完成后约2秒才开始下一项。浏览器后台节流可能使实际等待更长。
+
+`.26` 空队列默认图钉改为内联SVG，消除emoji字体基线导致的偏移，在30×30px按钮内居中。语法检查通过，未手机实测；最小手动确认：更新刷新后在没有可见战利品时观察默认图钉，应水平、垂直居中，展开／折叠保持相同位置。无需清空现有队列或执行交易来验证。

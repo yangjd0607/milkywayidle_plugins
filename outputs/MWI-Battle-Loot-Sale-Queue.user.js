@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MWI 战利品待售队列 - 智能出售
 // @namespace    https://github.com/yangjd0607/milkywayidle_plugins/battle-loot-sale
-// @version      20261227.0.10.25
+// @version      20261227.0.10.26
 // @author       NoTimeee
 // @description  自动获取战斗战利品，按排队比例智能出售；战利品默认全选，库存手动或按分类选择；开箱结果消息提醒。
 // @license      MIT
@@ -63,7 +63,7 @@
   "use strict";
 
   if (launcherId) document.getElementById(launcherId)?.setAttribute("data-started", "true");
-  const VERSION = "20261227.0.10.25";
+  const VERSION = "20261227.0.10.26";
   const INSTANCE_ATTRIBUTE = "data-mwi-battle-loot-smart-sale";
   if (document.documentElement.hasAttribute(INSTANCE_ATTRIBUTE)) return;
   document.documentElement.setAttribute(INSTANCE_ATTRIBUTE, VERSION);
@@ -2377,8 +2377,9 @@
       #${ROOT_ID} .mwi-sale-current-name{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
       #${ROOT_ID} .mwi-sale-current-detail small{color:#d8e1f8;font-size:11px;white-space:nowrap}
       #${ROOT_ID} .mwi-sale-icon,#${ROOT_ID} .mwi-sale-bubble-icon{display:grid;place-items:center;width:24px;height:24px;flex:none}
-      #${ROOT_ID} .mwi-sale-bubble-icon{width:18px;height:18px;font-size:16px}
+      #${ROOT_ID} .mwi-sale-bubble-icon{width:18px;height:18px;font-size:16px;line-height:1}
       #${ROOT_ID} .mwi-sale-icon svg,#${ROOT_ID} .mwi-sale-bubble-icon svg{width:100%;height:100%}
+      #${ROOT_ID} .mwi-sale-bubble-icon svg{display:block}
       #${ROOT_ID} .mwi-sale-icon-fallback{color:#e5d5a4;font-size:24px}
       #${ROOT_ID} .mwi-sale-items{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:5px;max-height:154px;overflow-y:auto;margin:6px 0 10px;padding:2px}
       #${ROOT_ID} .mwi-sale-items .mwi-sale-tile{position:relative;display:grid;place-items:center;box-sizing:border-box;min-width:0;min-height:0;width:100%;height:auto;aspect-ratio:1/1;padding:2px;border:1px solid #54678e;border-radius:5px;background:#202c4d}
@@ -2838,7 +2839,7 @@
     inventoryVisibility = inventoryVisibilityKey(inventory);
     const valuation = queueValuation(inventory);
     root.innerHTML = `<button class="mwi-sale-toggle" type="button" aria-label="战后处理清单，点击展开或收起，拖动移动" aria-expanded="${state.expanded}" data-open="${state.expanded}">
-      ${current ? iconMarkup(current, "mwi-sale-bubble-icon") : '<span class="mwi-sale-bubble-icon">📌</span>'}
+      ${current ? iconMarkup(current, "mwi-sale-bubble-icon") : '<span class="mwi-sale-bubble-icon" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3h6l-1 7 4 4v2H6v-2l4-4-1-7Z"/><path d="M12 16v5"/></svg></span>'}
       ${visibleCount ? `<span class="mwi-sale-badge">${visibleCount}</span>` : ""}
       ${batch.source === "queue" && (working || batch.phase === "preview") ? `<span class="mwi-sale-work-badge">${batch.phase === "preview" ? "待确认" : batch.phase === "running" ? "处理中" : "读报价"}</span>` : ""}
       </button>
