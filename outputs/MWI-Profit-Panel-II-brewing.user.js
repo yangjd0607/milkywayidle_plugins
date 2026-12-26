@@ -2,7 +2,7 @@
 // @name           MWI Profit Panel II - 收益2（多步冲泡）
 // @name:en        MWI Profit Panel II - Profit 2 (Multi-step Brewing)
 // @namespace      http://tampermonkey.net/mwi-profit-panel-2
-// @version        20261227.0.10.109
+// @version        20261227.0.10.110
 // @description    milkywayidle游戏利润插件，在右面板添加了根据当前市场数据计算出来的收益详情，掉落记录展示了掉落详情
 // @description:en The milkywayidle game profit plugin adds profit details calculated based on current market data to the right panel, and the drop log displays drop details.
 // @author       MengLan、Q7
@@ -5600,11 +5600,10 @@ setTimeout(function(){findActionRunner();extractGameAssets();},3500);
               if (!result || !Number.isFinite(result.profitPerDay)) continue;
               for (const notice of result.scrollSimulationMissing || []) missing.add(notice);
               const steps = result.actualStepCount || result.stepCount || 1;
-              const stepLabel = `${steps}${t('步', '-step')}`;
               const alchemyLabel = isAlchemy ? ({ coinify: t('点金', 'Coinify'), decompose: t('分解', 'Decompose'), transmute: t('转化', 'Transmute') })[action.subType] : '';
               const label = isAlchemy ? `${alchemyLabel} · ${result.catalystName || t('无催化剂', 'No catalyst')}`
-                : config ? `${t('自选', 'Custom')} ${stepLabel}` : stepLabel;
-              rows.push({ label, title: result.actionNames, profit: result.profitPerDay,
+                : config ? t('自选', 'Custom') : '';
+              rows.push({ label, steps, title: result.actionNames, profit: result.profitPerDay,
                 missing: result.scrollSimulationMissing?.length > 0 });
             }
           }
@@ -5612,14 +5611,17 @@ setTimeout(function(){findActionRunner();extractGameAssets();},3500);
           if (!rows.length) return '';
           const best = rows[0].profit;
           const complete = rows.every(row => !row.missing);
+          const showStepBadges = rows.some(row => row.steps > 1);
           const tolerance = Math.max(1e-6, Math.abs(best) * Number.EPSILON * 16);
-          return `<div style="min-width:0;"><div style="font-weight:600; margin-bottom:3px;">${group.label}</div>${rows.map(row => {
+          return `<div class="mwi-profit2-native-profit-column"><div class="mwi-profit2-native-profit-heading">${group.label}</div>${rows.map(row => {
             const optimal = complete && Math.abs(row.profit - best) <= tolerance;
             const title = escapeHtml(`${row.title} · ${Math.round(row.profit).toLocaleString()}/${t('天', 'day')}`);
-            return `<div style="display:flex; flex-wrap:wrap; justify-content:space-between; gap:2px 8px;${optimal ? 'color:#00ff00; font-weight:700;' : ''}" title="${title}"><span>${escapeHtml(row.label)}</span><span>${formatNumber(row.profit)}</span></div>`;
+            const stepTitle = escapeHtml(`${row.steps}${t('步', '-step')}`);
+            const badge = showStepBadges ? `<span class="mwi-profit2-native-profit-step" role="img" aria-label="${stepTitle}" title="${stepTitle}">${row.steps}</span>` : '';
+            return `<div class="mwi-profit2-native-profit-row${optimal ? ' mwi-profit2-native-profit-best' : ''}" title="${title}">${row.label ? `<span class="mwi-profit2-native-profit-label">${escapeHtml(row.label)}</span>` : ''}<span class="mwi-profit2-native-profit-value">${badge}<span>${formatNumber(row.profit)}</span></span></div>`;
           }).join('')}</div>`;
         }).filter(Boolean);
-        if (columns.length) html = `<div style="font-weight:600; margin-bottom:5px;">${t('日利 · 收益2', 'Profit/day · Profit 2')}</div><div style="display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px;">${columns.join('')}</div>${missing.size ? `<div style="margin-top:4px; color:#ffd54f;">${t('部分卷轴数据未就绪，暂按当前状态', 'Some scroll data unavailable; using current state')}</div>` : ''}`;
+        if (columns.length) html = `<div class="mwi-profit2-native-profit-heading">${t('日利 · 收益2', 'Profit/day · Profit 2')}</div><div class="mwi-profit2-native-profit-grid">${columns.join('')}</div>${missing.size ? `<div style="margin-top:4px; color:#ffd54f;">${t('部分卷轴数据未就绪，暂按当前状态', 'Some scroll data unavailable; using current state')}</div>` : ''}`;
       } finally {
         endValuationCache();
       }
@@ -5685,7 +5687,6 @@ setTimeout(function(){findActionRunner();extractGameAssets();},3500);
         if (section.innerHTML !== html) section.innerHTML = html;
         if (!block) {
           section.className = ITEM_PROFIT_BLOCK_CLASS;
-          section.style.cssText = 'border-top:1px solid #7776; margin-top:8px; padding-top:6px; min-width:min(260px,75vw); overflow-wrap:anywhere; font-size:12px; line-height:1.5;';
           tip.appendChild(section);
         }
       }
@@ -5695,6 +5696,38 @@ setTimeout(function(){findActionRunner();extractGameAssets();},3500);
     }
     function setupNativeItemProfitTooltips() {
       const start = () => {
+        const style = document.createElement('style');
+        style.id = 'mwi-profit2-native-profit-style';
+        style.textContent = `
+          .${ITEM_PROFIT_BLOCK_CLASS} {
+            border-top: 1px solid #7776; margin-top: 8px; padding-top: 6px;
+            width: 100%; min-width: 0; max-width: 100%; box-sizing: border-box;
+            overflow-wrap: anywhere; font-size: 12px; line-height: 1.5;
+          }
+          .${ITEM_PROFIT_BLOCK_CLASS} * { box-sizing: border-box; }
+          .${ITEM_PROFIT_BLOCK_CLASS} .mwi-profit2-native-profit-grid {
+            display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr)); gap: 8px;
+          }
+          .${ITEM_PROFIT_BLOCK_CLASS} .mwi-profit2-native-profit-column { min-width: 0; }
+          .${ITEM_PROFIT_BLOCK_CLASS} .mwi-profit2-native-profit-heading { font-weight: 600; margin-bottom: 4px; }
+          .${ITEM_PROFIT_BLOCK_CLASS} .mwi-profit2-native-profit-row {
+            display: flex; flex-wrap: wrap; align-items: center; gap: 3px 6px;
+            min-width: 0; max-width: 100%; padding: 2px 4px; margin-bottom: 3px; border-radius: 4px;
+          }
+          .${ITEM_PROFIT_BLOCK_CLASS} .mwi-profit2-native-profit-label { min-width: 0; flex: 1 1 auto; }
+          .${ITEM_PROFIT_BLOCK_CLASS} .mwi-profit2-native-profit-value {
+            display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; max-width: 100%;
+          }
+          .${ITEM_PROFIT_BLOCK_CLASS} .mwi-profit2-native-profit-best {
+            color: #166534; background: #dcfce7; font-weight: 700; text-shadow: none;
+          }
+          .${ITEM_PROFIT_BLOCK_CLASS} .mwi-profit2-native-profit-step {
+            display: inline-flex; align-items: center; justify-content: center;
+            width: 1.6em; height: 1.6em; flex: 0 0 auto; border: 1px solid currentColor;
+            border-radius: 50%; font-size: 10px; line-height: 1; font-weight: 600;
+          }
+        `;
+        (document.head || document.documentElement).appendChild(style);
         const observer = new MutationObserver(records => {
           for (const record of records) {
             const target = record.target.nodeType === 1 ? record.target : record.target.parentElement;
