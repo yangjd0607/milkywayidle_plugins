@@ -2,7 +2,7 @@
 // @name           MWI Profit Panel II - 收益2（多步冲泡）
 // @name:en        MWI Profit Panel II - Profit 2 (Multi-step Brewing)
 // @namespace      http://tampermonkey.net/mwi-profit-panel-2
-// @version        20261227.0.10.112
+// @version        20261227.0.10.113
 // @description    milkywayidle游戏利润插件，在右面板添加了根据当前市场数据计算出来的收益详情，掉落记录展示了掉落详情
 // @description:en The milkywayidle game profit plugin adds profit details calculated based on current market data to the right panel, and the drop log displays drop details.
 // @author       MengLan、Q7
@@ -3822,17 +3822,27 @@ setTimeout(function(){findActionRunner();extractGameAssets();},3500);
       let taskSpeedMultiplier = 1;
       if (isInTaskList && enableTaskSpeed) {
         let taskSpeedVal = selectedLoadout ? loadoutTaskSpeed || 0 : globals.initCharacterData_noncombatStats?.taskSpeed || 0;
-        if (!selectedLoadout && Array.isArray(globals.initCharacterData_equipmentTaskActionBuffs)) {
-          const taskBuffs = globals.initCharacterData_equipmentTaskActionBuffs.filter(buff => buff?.typeHrid === '/buff_types/task_action_speed');
-          if (taskBuffs.length) {
-            // Native SkillAction.getTimeCost sums flatBoost, then divides by
-            // (1 + sum). Keep the server's fractional unit: 1 means +100%.
-            taskSpeedVal = taskBuffs.reduce((sum, buff) => sum + (Number.isFinite(buff.flatBoost) ? buff.flatBoost : 0), 0);
+        if (!selectedLoadout && !taskSpeedVal && Array.isArray(globals.initCharacterData_equipmentTaskActionBuffs)) {
+          for (const b of globals.initCharacterData_equipmentTaskActionBuffs) {
+            if (b?.typeHrid === '/buff_types/task_action_speed') {
+              taskSpeedVal += (b.flatBoost || 0) + (b.ratioBoost || 0);
+            }
           }
         }
-        if (Number.isFinite(taskSpeedVal) && taskSpeedVal > -1) {
-          taskSpeedPercent = taskSpeedVal * 100;
-          taskSpeedMultiplier = 1 + taskSpeedVal;
+        if (taskSpeedVal > 0) {
+          if (taskSpeedVal < 1) {
+            taskSpeedPercent = taskSpeedVal * 100;
+            taskSpeedMultiplier = 1 + taskSpeedVal;
+          } else if (taskSpeedVal > 1 && taskSpeedVal < 3) {
+            taskSpeedMultiplier = taskSpeedVal;
+            taskSpeedPercent = (taskSpeedVal - 1) * 100;
+          } else if (taskSpeedVal >= 3 && taskSpeedVal <= 100) {
+            taskSpeedPercent = taskSpeedVal;
+            taskSpeedMultiplier = 1 + taskSpeedVal / 100;
+          } else {
+            taskSpeedMultiplier = taskSpeedVal;
+            taskSpeedPercent = (taskSpeedVal - 1) * 100;
+          }
         }
       }
 
