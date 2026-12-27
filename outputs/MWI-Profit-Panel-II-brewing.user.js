@@ -2,7 +2,7 @@
 // @name           MWI Profit Panel II - 收益2（多步冲泡）
 // @name:en        MWI Profit Panel II - Profit 2 (Multi-step Brewing)
 // @namespace      http://tampermonkey.net/mwi-profit-panel-2
-// @version        20261227.0.10.110
+// @version        20261227.0.10.111
 // @description    milkywayidle游戏利润插件，在右面板添加了根据当前市场数据计算出来的收益详情，掉落记录展示了掉落详情
 // @description:en The milkywayidle game profit plugin adds profit details calculated based on current market data to the right panel, and the drop log displays drop details.
 // @author       MengLan、Q7
@@ -5480,7 +5480,7 @@ setTimeout(function(){findActionRunner();extractGameAssets();},3500);
             }
             const taskBorderStyle = result.isInTaskList ? "outline: 2px solid #ffca28; outline-offset: -2px; box-shadow: 0 0 6px rgba(255, 202, 40, 0.7);" : "";
             const autoBrewingBadge = result.stepCount > 1 ? `<div class="mwi-profit2-brewing-step-badge" style="position:absolute; bottom:2px; left:2px; z-index:3; ${BREWING_ACCENT_STYLE} font-size:14px; line-height:16px; font-weight:bold; pointer-events:none;">${result.stepCount}</div>` : '';
-            const profitMarginStyle = result.isBestBrewingPlan ? ' style="color: #00ff00;"' : '';
+            const profitMarginStyle = result.isBestBrewingPlan ? ' style="color: #ffd700;"' : '';
             const catalystIcon = result.catalystIcon || action.catalystIcon;
             const catalystBadgeHtml = catalystIcon ? `<div class="mwi-profit2-catalyst-badge" style="position: absolute; bottom: 2px; left: 2px; width: 16px; height: 16px; z-index: 3; pointer-events: none; filter: drop-shadow(0 0 2px rgba(0,0,0,0.85));"><svg class="Icon_icon__2LtL_" width="100%" height="100%" viewBox="0 0 32 32"><use data-mwi-profit2-icon="1" href="${getSvg(catalystIcon)}"></use></svg></div>` : '';
             const actionHtml = `<div class="Item_itemContainer__x7kH1" style="position: relative;"><div><div class="Item_item__2De2O Item_clickable__3viV6 MWIProfit2-item" style="${levelEngouth ? "" : "background-color: var(--color-midnight-800);"} ${taskBorderStyle}" data-mwi-profit2-key="${safeKey}"><div class="Item_iconContainer__5z7j4"><svg role="img" aria-label="${escapeHtml(result.actionNames)}" class="Icon_icon__2LtL_" width="100%" height="100%"><use data-mwi-profit2-icon="1" href="${actionIconHref}"></use></svg></div>${catalystBadgeHtml}${autoBrewingBadge}<div class="mwi-profit2-text" style="z-index: 2; position: absolute; top: 2px; left: 2px; text-align: left; color: ${textColor}; text-shadow: 1px 1px 2px black, 0 0 1em black;">${mainDisplayText}</div><div class="Item_count__1HVvv"${profitMarginStyle}>${result.ProfitMargin.toFixed(0)}%</div></div></div></div>`;
