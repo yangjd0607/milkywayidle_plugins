@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MWI 战利品待售队列 - 智能出售
 // @namespace    https://github.com/yangjd0607/milkywayidle_plugins/battle-loot-sale
-// @version      20261228.0.10.28
+// @version      20261228.0.10.29
 // @author       NoTimeee
 // @description  战利品智能出售、批量开箱和仓库出售，内置市场买卖价格提示及档位配色，自动识别有效成交区间。
 // @license      MIT
@@ -65,7 +65,7 @@
   "use strict";
 
   if (launcherId) document.getElementById(launcherId)?.setAttribute("data-started", "true");
-  const VERSION = "20261228.0.10.28";
+  const VERSION = "20261228.0.10.29";
   const INSTANCE_ATTRIBUTE = "data-mwi-battle-loot-smart-sale";
   if (document.documentElement.hasAttribute(INSTANCE_ATTRIBUTE)) return;
   document.documentElement.setAttribute(INSTANCE_ATTRIBUTE, VERSION);
@@ -137,6 +137,7 @@
   let saleMarketSessionStartedAt = 0;
   let saleMarketModalSeen = false;
   let collectionConnection = null;
+  let collectionBindings = null;
   const LOOT_LOG_INTERVAL = 30000;
   const collection = { pending: null, nextReadAt: 0, lastReadAt: 0, lastRequestAt: 0, generation: 0 };
   let queueRenderTimer = 0;
@@ -1741,7 +1742,7 @@
       if (node.textContent !== value) node.textContent = value;
     }
     const runtime = document.querySelector(`#${ROOT_ID} [data-runtime-status]`);
-    const source = `${executionSource} · ${coreReadSource}`;
+    const source = `${executionSource} · ${coreReadSource} · 累计来源 ${location.hostname} 原生游戏连接`;
     if (runtime && runtime.textContent !== source) runtime.textContent = source;
     syncBattleAddButton();
     syncListingAction();
@@ -1750,6 +1751,7 @@
   function settleLootRead(request, error, result) {
     if (collection.pending !== request) return;
     clearTimeout(request.timer);
+    clearInterval(request.poll);
     collection.pending = null;
     collection.nextReadAt = Date.now() + (error ? 15000 : LOOT_LOG_INTERVAL);
     if (error) {
@@ -1763,21 +1765,19 @@
     updateCollectionStatus();
   }
 
-  function collectionMessage(event) {
-    let data;
-    try { data = JSON.parse(event.data); } catch (_) { return; }
-    if (data.type !== "loot_log_updated") return;
-    const core = findTradeCore();
-    if (event.currentTarget !== collectionConnection || core?.state?.gameConn !== collectionConnection
-      || getCharacterKey() !== state.characterKey || String(core?.state?.character?.id) !== state.characterKey) return;
-    const request = collection.pending;
+  function collectionSocket(core) {
+    const socket = core?.state?.gameConn;
+    return socket?.wrappedJSObject || socket;
+  }
+
+  function acceptLootLog(log, core, request) {
     if (!state.settings.autoCollect && !request?.manual) {
       if (request) settleLootRead(request, null, { added: 0, records: 0 });
       return;
     }
     try {
       const baselineOnly = !!request && request.generation !== collection.generation;
-      const result = collectLootLog(data.lootLog, core, baselineOnly);
+      const result = collectLootLog(log, core, baselineOnly);
       if (request) settleLootRead(request, null, result);
       else { collection.lastReadAt = Date.now(); state.collectionError = ""; updateCollectionStatus(); }
       if (!baselineOnly && (result.added || (state.expanded && batch.phase === "idle"))) scheduleQueueRender();
@@ -1787,16 +1787,53 @@
     }
   }
 
-  function collectionClosed(event) {
-    if (event.currentTarget !== collectionConnection) return;
+  function collectionMessage(event, connection) {
+    let data;
+    try { data = typeof event.data === "string" ? JSON.parse(event.data) : event.data; } catch (_) { return; }
+    if (data?.type !== "loot_log_updated") return;
+    const core = findTradeCore();
+    // The listener owns its connection. Event.currentTarget may be wrapped by
+    // script managers; do not use that wrapper's identity as a response gate.
+    if (connection !== collectionConnection || collectionSocket(core) !== connection
+      || getCharacterKey() !== state.characterKey || String(core?.state?.character?.id) !== state.characterKey) return;
+    acceptLootLog(data.lootLog, core, collection.pending);
+  }
+
+  function readFreshLootState(request) {
+    if (collection.pending !== request) return false;
+    try {
+      const core = findTradeCore();
+      if (core !== request.core || collectionSocket(core) !== request.connection
+        || collectionConnection !== request.connection || request.connection.readyState !== 1
+        || core.state.isLoading || core.state.isConnecting || core.state.isFullDisconnected
+        || state.characterKey !== request.characterKey || getCharacterKey() !== request.characterKey
+        || String(core.state.character?.id) !== request.characterKey) return false;
+      const log = core.state.lootLog;
+      // Native handleMessageLootLogUpdated installs a new array. An unchanged
+      // array (including the initial []) is not proof that this read completed.
+      if (!Array.isArray(log) || log === request.previousLog) return false;
+      acceptLootLog(log, core, request);
+      return collection.pending !== request;
+    } catch (error) {
+      settleLootRead(request, error);
+      return true;
+    }
+  }
+
+  function collectionClosed(connection) {
+    if (connection !== collectionConnection) return;
     if (collection.pending) settleLootRead(collection.pending, new Error("游戏连接中断，重连后将重新获取"));
   }
 
   function disconnectCollection() {
     if (collection.pending) settleLootRead(collection.pending, new Error("角色或连接已变化"));
-    collectionConnection?.removeEventListener("message", collectionMessage);
-    collectionConnection?.removeEventListener("close", collectionClosed);
-    collectionConnection?.removeEventListener("error", collectionClosed);
+    if (collectionBindings) {
+      const { connection, message, closed } = collectionBindings;
+      connection.removeEventListener("message", message);
+      connection.removeEventListener("close", closed);
+      connection.removeEventListener("error", closed);
+    }
+    collectionBindings = null;
     collectionConnection = null;
     collection.nextReadAt = 0;
     collection.lastReadAt = 0;
@@ -1805,16 +1842,19 @@
 
   function syncCollectionConnection() {
     const core = findTradeCore();
-    const connection = core?.state?.gameConn;
+    const connection = collectionSocket(core);
     if (!core || core.state?.isLoading || core.state?.isConnecting || core.state?.isFullDisconnected
       || String(core.state?.character?.id) !== state.characterKey || !core.state.characterItemMap
       || !connection || connection.readyState !== 1) return null;
     if (connection !== collectionConnection) {
       disconnectCollection();
       collectionConnection = connection;
-      connection.addEventListener("message", collectionMessage);
-      connection.addEventListener("close", collectionClosed);
-      connection.addEventListener("error", collectionClosed);
+      const message = (event) => collectionMessage(event, connection);
+      const closed = () => collectionClosed(connection);
+      collectionBindings = { connection, message, closed };
+      connection.addEventListener("message", message);
+      connection.addEventListener("close", closed);
+      connection.addEventListener("error", closed);
     }
     return core;
   }
@@ -1832,11 +1872,15 @@
     let resolve, reject;
     const promise = new Promise((ok, fail) => { resolve = ok; reject = fail; });
     const request = { promise, resolve, reject, manual, generation: collection.generation,
-      characterKey: state.characterKey, connection: collectionConnection, timer: 0 };
+      characterKey: state.characterKey, connection: collectionConnection, core, previousLog: core.state.lootLog, timer: 0, poll: 0 };
     collection.pending = request;
     collection.lastRequestAt = Date.now();
     collection.nextReadAt = Date.now() + LOOT_LOG_INTERVAL;
-    request.timer = setTimeout(() => settleLootRead(request, new Error("服务器累计掉落读取超时")), 10000);
+    request.poll = setInterval(() => readFreshLootState(request), 250);
+    request.timer = setTimeout(() => {
+      if (readFreshLootState(request)) return;
+      settleLootRead(request, new Error(`当前页面 ${location.hostname} 的累计掉落读取超时；未确认到新回包或新日志，稍后自动重试`));
+    }, 10000);
     updateCollectionStatus();
     // This is the native Loot & XP Log read request. Unlike view_battle_unit,
     // its normal response does not open a battle-unit popup or change tabs.
