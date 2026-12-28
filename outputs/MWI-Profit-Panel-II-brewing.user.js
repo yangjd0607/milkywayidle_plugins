@@ -2,7 +2,7 @@
 // @name           MWI Profit Panel II - 收益2（多步冲泡）
 // @name:en        MWI Profit Panel II - Profit 2 (Multi-step Brewing)
 // @namespace      http://tampermonkey.net/mwi-profit-panel-2
-// @version        20261228.0.10.117
+// @version        20261228.0.10.118
 // @description    milkywayidle游戏利润插件，在右面板添加了根据当前市场数据计算出来的收益详情，掉落记录展示了掉落详情
 // @description:en The milkywayidle game profit plugin adds profit details calculated based on current market data to the right panel, and the drop log displays drop details.
 // @author       MengLan、Q7
@@ -179,9 +179,10 @@
       }
     }
     var globals = new GlobalState();
-    // Session-only, character-isolated observations. API estimates never erase
-    // a confirmed empty side; only a subsequent observed book can replace it.
+    // Session-only observations follow received quote updates. A new API quote
+    // supersedes an old market visit; an unchanged DOM repaint is not new data.
     const knownProfitBooks = new Map();
+    const profitMarketViews = new Map();
     function rememberProfitBook(identity) {
       if (!globals.characterId || identity?.enhancementLevel !== 0 || !identity.itemHrid || !identity.orderBookState) return;
       const source = identity.orderBookState;
@@ -194,6 +195,39 @@
       knownProfitBooks.set(identity.itemHrid, book);
       nativeItemProfitCache.clear();
       debounceRefreshProfitPanel();
+      scheduleNativeItemProfitRefresh();
+    }
+    function rememberApiProfitBook(itemHrid, ask, bid, partial = false) {
+      const previous = knownProfitBooks.get(itemHrid);
+      if (!previous) return;
+      const orderBookState = { ...previous, quotes: { ...previous.quotes } };
+      let changedSide = false;
+      for (const [side, value] of [['ask', ask], ['bid', bid]]) {
+        if (!Number.isFinite(value) && partial) continue;
+        orderBookState[side] = Number.isFinite(value) ? value > 0 : null;
+        orderBookState.quotes[side] = value > 0 && Number.isFinite(value) ? value : null;
+        changedSide = true;
+      }
+      if (changedSide) rememberProfitBook({ itemHrid, enhancementLevel: 0, orderBookState });
+    }
+    function isProfitMarketVisible(host) {
+      return host.isConnected && host.getClientRects().length > 0 && !host.closest('[hidden], [aria-hidden="true"]');
+    }
+    function rememberRenderedProfitBook(host, identity) {
+      let view = profitMarketViews.get(host);
+      if (!isProfitMarketVisible(host)) {
+        if (view) view.active = false;
+        return;
+      }
+      const key = `${identity.itemHrid}:${identity.enhancementLevel}`;
+      if (!view?.active || view.key !== key) {
+        view = { active: true, key, signature: null };
+        profitMarketViews.set(host, view);
+      }
+      const signature = JSON.stringify(identity.orderBookState);
+      if (signature === view.signature) return;
+      view.signature = signature;
+      rememberProfitBook(identity);
     }
     function rememberProfitBookPayload(payload) {
       if (!payload?.itemHrid || !payload.orderBooks?.[0]) return;
@@ -211,6 +245,7 @@
       rememberProfitBook({ itemHrid: payload.itemHrid, enhancementLevel: 0, orderBookState });
     }
     function clearKnownProfitBooks() {
+      profitMarketViews.clear();
       if (!knownProfitBooks.size) return;
       knownProfitBooks.clear();
       nativeItemProfitCache.clear();
@@ -2494,16 +2529,20 @@ setTimeout(function(){findActionRunner();extractGameAssets();},3500);
         this.postUpdate();
       }
       updateDataFromOfficialStyle(marketJson, src) {
+        if (!marketJson?.market) return;
         // 在更新新数据前，先保存当前数据作为历史快照
         if (globals.medianMarketJson?.update) {
           globals.medianMarketJson.update(this._market);
         }
         const time = marketJson.time;
         for (const [name, item] of Object.entries(this._market)) {
-          if (item.time > time) continue;
           const hrid = this.name2Hrid[name];
           const newPrice = marketJson?.market?.[hrid];
           const level0 = newPrice ? newPrice["0"] : null;
+          // Keep the upstream timestamp policy for its global cache, but let
+          // the newly received API quote replace our private visit snapshot.
+          rememberApiProfitBook(hrid, level0?.a, level0?.b);
+          if (item.time > time) continue;
           const officialVal = getOfficialItemValue(hrid) ?? getOfficialItemValue(name);
           const defaultFallback = globals.initClientData_itemDetailMap[hrid]?.sellPrice || 0;
           const officialFallback = officialVal !== null && officialVal !== undefined && officialVal > 0 ? officialVal : null;
@@ -2542,6 +2581,7 @@ setTimeout(function(){findActionRunner();extractGameAssets();},3500);
       }
       updateRealtimePrice(item) {
         const targetItem = this._market[item.name];
+        if (targetItem) rememberApiProfitBook(this.name2Hrid[item.name], item.ask, item.bid, true);
         if (targetItem?.time < item?.time) {
           Object.assign(targetItem, {
             ask: item.ask,
@@ -5939,8 +5979,8 @@ setTimeout(function(){findActionRunner();extractGameAssets();},3500);
         }
       }
       const resolved = { ...identity, orderBookState };
-      rememberProfitBook(resolved);
-      return resolved;
+      rememberRenderedProfitBook(host, resolved);
+      return { ...resolved, orderBookState: knownProfitBooks.get(identity.itemHrid) || orderBookState };
     }
     function updateMarketItemProfitLayout(host, section) {
       const info = section.parentElement;
@@ -5995,6 +6035,10 @@ setTimeout(function(){findActionRunner();extractGameAssets();},3500);
       nativeItemProfitRefresh = null;
       const tips = [...document.querySelectorAll(NATIVE_ITEM_TOOLTIP_SELECTOR)].filter(isNativeItemTooltip);
       const marketItems = [...document.querySelectorAll(MARKET_CURRENT_ITEM_SELECTOR)];
+      for (const [host, view] of profitMarketViews) {
+        if (!host.isConnected) profitMarketViews.delete(host);
+        else if (!marketItems.includes(host) || !isProfitMarketVisible(host)) view.active = false;
+      }
       if (!tips.length && !marketItems.length && !marketItemProfitHosts.size) return;
       syncNativeItemTooltipIdentities(tips, marketItems);
       const marketIdentities = marketItems.map(readMarketItemProfitIdentity).filter(Boolean);
@@ -6084,6 +6128,8 @@ setTimeout(function(){findActionRunner();extractGameAssets();},3500);
           for (const record of records) {
             const target = record.target.nodeType === 1 ? record.target : record.target.parentElement;
             if (target?.closest(`.${ITEM_PROFIT_BLOCK_CLASS}`)) continue;
+            if (record.type === 'attributes' && ['style', 'hidden', 'aria-hidden'].includes(record.attributeName) &&
+                !target?.matches(MARKET_CURRENT_ITEM_SELECTOR) && !target?.querySelector(MARKET_CURRENT_ITEM_SELECTOR)) continue;
             // Ignore our own inserted section, avoiding an observer/render loop.
             const changed = [...record.addedNodes, ...record.removedNodes];
             if (changed.length && changed.every(node => node.nodeType === 1 && node.classList.contains(ITEM_PROFIT_BLOCK_CLASS))) continue;
@@ -6096,7 +6142,7 @@ setTimeout(function(){findActionRunner();extractGameAssets();},3500);
             }
           }
         });
-        observer.observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['href', 'xlink:href', 'class'] });
+        observer.observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['href', 'xlink:href', 'class', 'style', 'hidden', 'aria-hidden'] });
         scheduleNativeItemProfitRefresh();
       };
       if (document.body) start();
