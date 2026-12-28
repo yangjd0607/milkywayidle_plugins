@@ -1,9 +1,9 @@
 // ==UserScript==
 // @name         MWI 战利品待售队列 - 智能出售
 // @namespace    https://github.com/yangjd0607/milkywayidle_plugins/battle-loot-sale
-// @version      20261228.0.10.27
+// @version      20261228.0.10.28
 // @author       NoTimeee
-// @description  战利品智能出售、批量开箱和仓库出售，内置市场买卖价格提示及档位配色，可切换成交区间限制。
+// @description  战利品智能出售、批量开箱和仓库出售，内置市场买卖价格提示及档位配色，自动识别有效成交区间。
 // @license      MIT
 // @match        https://www.milkywayidlecn.com/game*
 // @match        https://www.milkywayidle.com/game*
@@ -65,7 +65,7 @@
   "use strict";
 
   if (launcherId) document.getElementById(launcherId)?.setAttribute("data-started", "true");
-  const VERSION = "20261228.0.10.27";
+  const VERSION = "20261228.0.10.28";
   const INSTANCE_ATTRIBUTE = "data-mwi-battle-loot-smart-sale";
   if (document.documentElement.hasAttribute(INSTANCE_ATTRIBUTE)) return;
   document.documentElement.setAttribute(INSTANCE_ATTRIBUTE, VERSION);
@@ -103,7 +103,7 @@
     selectedKeys: new Set(),
     selectionSeen: new Set(),
     keepKeys: new Set(),
-    settings: { ratioPercent: 80, autoCollect: true, marketHints: true, enforcePriceBand: true },
+    settings: { ratioPercent: 80, autoCollect: true, marketHints: true },
     lootScope: "",
     lootSeen: {},
     lootLogSeen: {},
@@ -280,7 +280,7 @@
     state.selectedKeys = new Set();
     state.selectionSeen = new Set();
     state.keepKeys = new Set();
-    state.settings = { ratioPercent: 80, autoCollect: true, marketHints: true, enforcePriceBand: true };
+    state.settings = { ratioPercent: 80, autoCollect: true, marketHints: true };
     state.lootScope = "";
     state.lootSeen = {};
     state.lootLogSeen = {};
@@ -300,7 +300,6 @@
       if (Number.isFinite(ratio) && ratio >= 0) state.settings.ratioPercent = ratio;
       state.settings.autoCollect = saved?.settings?.autoCollect !== false;
       state.settings.marketHints = saved?.settings?.marketHints !== false;
-      state.settings.enforcePriceBand = saved?.settings?.enforcePriceBand !== false;
       state.lootScope = typeof saved?.lootScope === "string" ? saved.lootScope : "";
       state.lootSeen = saved?.lootSeen && typeof saved.lootSeen === "object" ? saved.lootSeen : {};
       state.lootLogSeen = saved?.lootLogSeen && typeof saved.lootLogSeen === "object" ? saved.lootLogSeen : {};
@@ -679,9 +678,15 @@
     return (up ? Math.ceil(value / gap) : Math.floor(value / gap)) * gap;
   }
 
-  function suggestedMarketPrice(basePrice, level, isSell, bounds, enforceBand) {
+  function marketPriceBounds(min, max) {
+    min = Number(min);
+    max = Number(max);
+    return Number.isSafeInteger(min) && min >= 2 && Number.isSafeInteger(max) && max >= min ? { min, max } : null;
+  }
+
+  function suggestedMarketPrice(basePrice, level, isSell, bounds) {
     const stepPrice = marketBinPrice(basePrice + (isSell ? -1 : 1), level, !isSell);
-    if (!enforceBand || !bounds) return { price: stepPrice, stepPrice, noLegalTier: false };
+    if (!bounds) return { price: stepPrice, stepPrice, noLegalTier: false };
     const lower = marketBinPrice(bounds.min, level, true);
     const upper = marketBinPrice(bounds.max, level);
     return { price: lower <= upper ? Math.min(upper, Math.max(lower, stepPrice)) : null,
@@ -711,17 +716,13 @@
     if (books?.itemHrid !== item.itemHrid) throw new Error("市场行情与物品不匹配");
     if (Number(item.enhancementLevel || 0) !== 0) throw new Error("仅处理普通（+0）物品");
     if (!Number.isSafeInteger(quantity) || quantity <= 0) throw new Error("数量无效");
-    const enforceBand = state.settings.enforcePriceBand;
-    const rawMin = Number(books.priceBandMins?.[0]), rawMax = Number(books.priceBandMaxs?.[0]);
-    const bounds = Number.isSafeInteger(rawMin) && rawMin >= 2 && Number.isSafeInteger(rawMax) && rawMax >= rawMin
-      ? { min: rawMin, max: rawMax } : null;
-    if (enforceBand && !bounds) throw new Error("成交区间未确认；如游戏已取消区间，请先在设置关闭成交区间限制");
-    const min = enforceBand ? bounds.min : null, max = enforceBand ? bounds.max : null;
+    const bounds = marketPriceBounds(books.priceBandMins?.[0], books.priceBandMaxs?.[0]);
+    const min = bounds?.min ?? null, max = bounds?.max ?? null;
     const book = books.orderBooks?.[0];
     const ask = firstPriceGroup(book?.asks, true);
     const bid = firstPriceGroup(book?.bids, false);
     if (ask.price == null) throw new Error("没有卖一参考，请手动定价");
-    const advice = suggestedMarketPrice(ask.price, 0, true, bounds, enforceBand);
+    const advice = suggestedMarketPrice(ask.price, 0, true, bounds);
     if (advice.noLegalTier) throw new Error("成交区间内没有合法价格档位");
     const { stepPrice, price: optimalPrice } = advice;
     let price = optimalPrice;
@@ -729,7 +730,7 @@
     let decisionReason = price === ask.price ? "左一同价排队" : "最优价挂单，优于卖一";
     if (bid.price != null && price < bid.price) throw new Error("最优价低于右一，暂不自动处理交叉盘口");
     if (bid.price != null && price === bid.price) {
-      if (enforceBand && (bid.price < min || bid.price > max)) throw new Error("右一在成交区间外，不能确认成交方式");
+      if (bounds && (bid.price < min || bid.price > max)) throw new Error("右一在成交区间外，不能确认成交方式");
       const ratioHit = ask.quantity / bid.quantity >= state.settings.ratioPercent / 100;
       if (ratioHit) {
         decision = "bid";
@@ -744,8 +745,8 @@
     } else if (bid.price == null) decisionReason += "；当前确认无买单";
     const depthSides = [ask.depthLimited ? `卖盘已显示 ${ask.orderCount} 笔` : "", bid.depthLimited ? `买盘已显示 ${bid.orderCount} 笔` : ""].filter(Boolean);
     if (depthSides.length) decisionReason += `；提醒：${depthSides.join("、")}，可能还有未显示订单；比例按当前显示同价档数量计算`;
-    if (enforceBand && (price < min || price > max)) throw new Error("最终价格在成交区间外，请手动处理");
-    if (!enforceBand) decisionReason += "；成交区间限制已关闭";
+    if (bounds && (price < min || price > max)) throw new Error("最终价格在成交区间外，请手动处理");
+    if (!bounds) decisionReason += "；无有效成交区间，按盘口档位定价";
     const rate = taxRate(item);
     const estimatedNet = Math.floor(price * (1 - rate)) * quantity;
     const limits = tradeLimits();
@@ -1028,8 +1029,6 @@
           if (quote.price !== row.price || quote.decision !== row.decision) {
             throw new Error("最终价格或出售策略已变化，未提交，请刷新报价后重新确认");
           }
-          if (state.settings.enforcePriceBand && books.priceBandMaxs?.[row.enhancementLevel || 0] > 0
-            && row.price < Number(books.priceBandMins?.[row.enhancementLevel || 0])) throw new Error("确认价格已低于新的价格区间，未提交");
           // No await between this last inventory/lock/session check and submission.
           assertTradeSession();
           const lastProblem = tradeItemProblem(batch.core, row);
@@ -2875,9 +2874,8 @@
       <details class="mwi-sale-more" ${moreOpen ? "open" : ""}><summary>设置与更多</summary>
       <div class="mwi-sale-policy"><label>排队比例 <input type="number" data-setting="ratioPercent" min="0" step="0.1" value="${state.settings.ratioPercent}" ${working ? "disabled" : ""}> %</label>
       <label><input type="checkbox" data-setting="autoCollect" ${state.settings.autoCollect ? "checked" : ""} ${working ? "disabled" : ""}>自动收集</label>
-      <label><input type="checkbox" data-setting="marketHints" ${state.settings.marketHints ? "checked" : ""} ${working ? "disabled" : ""}>市场价格提示</label>
-      <label><input type="checkbox" data-setting="enforcePriceBand" ${state.settings.enforcePriceBand ? "checked" : ""} ${working ? "disabled" : ""}>启用成交区间限制</label></div>
-      <div class="mwi-sale-batch-note">游戏暂时取消成交区间时，取消“启用成交区间限制”；恢复后重新勾选。此项统一控制市场提示和批量出售。${document.getElementById("mwi-market-tier-style") ? "检测到旧市场提示脚本：请停用旧脚本并刷新，再使用内置提示。" : ""}</div>
+      <label><input type="checkbox" data-setting="marketHints" ${state.settings.marketHints ? "checked" : ""} ${working ? "disabled" : ""}>市场价格提示</label></div>
+      <div class="mwi-sale-batch-note">成交区间自动识别：有有效上下限时使用，没有时按盘口判断。${document.getElementById("mwi-market-tier-style") ? "检测到旧市场提示脚本：请停用旧脚本并刷新，再使用内置提示。" : ""}</div>
       <div class="mwi-sale-batch-note">最优价高于右一直接挂单；等于右一时，左一总量≥右一总量×${state.settings.ratioPercent}% 才挂右一，否则左一排队。</div>
       <div class="mwi-sale-batch-note" data-runtime-status>${escapeHtml(`${executionSource} · ${coreReadSource}`)}</div>
       <div class="mwi-sale-batch-note">${valuation ? `按已查价物品的买一估算库存税后 ${formatCoins(valuation.stockTotal)}；${valuation.unpriced} 项未计价，${valuation.unknownStock} 项库存未读。` : "点击上架查价后显示参考估值。"} 默认按已查价物品库存估值降序排列，未查价项置后；提交前会重新核对订单簿。</div></details>
@@ -2899,7 +2897,7 @@
     root.querySelectorAll("[data-setting]").forEach((input) => input.addEventListener("change", () => {
       if (working) return;
       const key = input.dataset.setting;
-      const booleanSetting = ["autoCollect", "marketHints", "enforcePriceBand"].includes(key);
+      const booleanSetting = ["autoCollect", "marketHints"].includes(key);
       const value = booleanSetting ? input.checked : Number(input.value);
       if (!booleanSetting && (!input.value.trim() || !Number.isFinite(value) || value < 0)) {
         input.value = state.settings[key]; return;
@@ -3139,7 +3137,7 @@
 
   // Integrated from the MIT-licensed market highlighter 20261211.0.10.23.
   // DOM readers and rendering stay isolated; tick and suggestion math are shared.
-  function installMarketHints({ binPrice, suggestedPrice, isEnabled, enforcePriceBand }) {
+  function installMarketHints({ binPrice, suggestedPrice, priceBounds, isEnabled }) {
     const PREFIX = 'mwi-loot-market-tier';
     const QUANTITY_COLOR_PROPERTY = '--mwi-loot-market-tier-quantity-color';
     const QUANTITY_GROUP_COLORS = [
@@ -3377,7 +3375,6 @@
     }
 
     function boundsFor(panel, source) {
-        if (!enforcePriceBand()) return null;
         const range = panel.querySelector(selector('tradableRange'));
         // The native range tooltip contains exact, unshortened prices.
         function parseRange(text) {
@@ -3385,7 +3382,7 @@
             if (!match) return null;
             const min = exactNumber(match[1]);
             const max = exactNumber(match[2]);
-            return min !== null && max !== null && min <= max ? { min, max } : null;
+            return priceBounds(min, max);
         }
         const rangeTexts = range ? [range, ...range.querySelectorAll('[title], [aria-label]')]
             .flatMap(element => [element.getAttribute('title'), element.getAttribute('aria-label')]) : [];
@@ -3408,7 +3405,8 @@
         if (source) {
             const min = source.book.priceBandMins?.[source.level];
             const max = source.book.priceBandMaxs?.[source.level];
-            if (validPrice(min) && validPrice(max) && min <= max) return { min, max };
+            const bounds = priceBounds(min, max);
+            if (bounds) return bounds;
         }
         return null;
     }
@@ -3491,7 +3489,7 @@
             const key = groupKey(quote);
             if (!key) return;
             if (!groups.has(key)) groups.set(key, { quote, outside: false });
-            groups.get(key).outside ||= enforcePriceBand() && (!!(bounds && quote.exact && (quote.value < bounds.min || quote.value > bounds.max)) || hasClass(rows[index], 'outsideRange'));
+            groups.get(key).outside ||= !!(bounds && (quote.exact && (quote.value < bounds.min || quote.value > bounds.max) || hasClass(rows[index], 'outsideRange')));
         });
         // Buy and sell books each start with their best price. All equal-price
         // rows share one group color, independent of quantity or account ownership.
@@ -3501,7 +3499,7 @@
         const palette = QUANTITY_GROUP_COLORS;
         ranked.forEach(([, group], index) => {
             group.rank = index;
-            group.best = index === 0 && bestKnown && (!enforcePriceBand() || !!bounds) && group.quote.exact && !group.outside;
+            group.best = index === 0 && bestKnown && group.quote.exact && !group.outside;
             group.color = index === 0 && !group.best ? '#b4bdcf' : palette[index] ||
                 `hsl(${((index - palette.length) * 137.508 + 15) % 360} 80% 76%)`;
         });
@@ -3518,9 +3516,8 @@
                 tr('同价数量同色；成交顺序仍按游戏队列', 'Equal-price quantities share a color; native queue order still applies')];
             if (!quote.exact) lines.push(tr('仅按页面显示价格分组，精确值尚未确认', 'Grouped by displayed price; exact value not confirmed'));
             if (group.outside) lines.push(tr('成交区间外，可能受边界限制或延迟成交', 'Outside range; band limits or delayed execution may apply'));
-            lines.push(!enforcePriceBand() ? tr('成交区间限制已关闭，按盘口档位判断', 'Price bands disabled; using book tiers') :
-                bounds ? `${tr('可交易区间', 'Tradable range')}: ${priceText(bounds.min)} – ${priceText(bounds.max)}` :
-                tr('交易上下限未能读取，不推测限价', 'Price limits unavailable; no inferred limits'));
+            lines.push(bounds ? `${tr('可交易区间', 'Tradable range')}: ${priceText(bounds.min)} – ${priceText(bounds.max)}` :
+                tr('无有效成交区间，按盘口档位判断', 'No valid band; using book tiers'));
             mark(quantity, isBest ? 'quantity-best' : 'quantity', lines.join('\n'), touched, group.color);
         });
     }
@@ -3586,12 +3583,11 @@
         else if (!base.exact) reason = tr('盘口缩写无法唯一还原到合法档位', 'Book abbreviation does not identify one legal price tier');
         else if (level === null && base.value >= 100) reason = tr('未识别强化等级，暂不推测档距', 'Enhancement level unavailable; tick size is unknown');
         else {
-            const advice = suggestedPrice(base.value, level || 0, isSell, bounds, enforcePriceBand());
+            const advice = suggestedPrice(base.value, level || 0, isSell, bounds);
             price = advice.price;
             stepPrice = advice.stepPrice;
             if (advice.noLegalTier) reason = tr('区间内没有可确认的价格档位', 'No confirmed price tier within this range');
-            else if (!enforcePriceBand()) reason = tr('成交区间限制已关闭', 'Price band limits disabled');
-            else if (!bounds) reason = tr('未读取到成交区间：以下仅为档位参考价', 'Tradable range unavailable: tier shown as reference');
+            else if (!bounds) reason = tr('无有效成交区间，按盘口档位判断', 'No valid band; using book tiers');
         }
         return { ...context, price, stepPrice, reason };
     }
@@ -3599,8 +3595,7 @@
     function priceRelation(price, context, isSell = true) {
         const { ask, bid, askEmpty, bidEmpty, bounds } = context;
         if (!validPrice(price)) return { tone: 'limit', brief: tr('价格未读取', 'Price unavailable'), text: tr('未读取到当前填写价格', 'Current price not readable') };
-        if (enforcePriceBand() && !bounds) return { tone: 'limit', brief: tr('区间未读取', 'Range unavailable'), text: tr('成交区间未读取，暂不判断成交方式', 'Tradable range unavailable; execution status not assessed') };
-        if (enforcePriceBand() && (price < bounds.min || price > bounds.max)) return { tone: 'outside', brief: tr('成交区间外', 'Outside range'), text:
+        if (bounds && (price < bounds.min || price > bounds.max)) return { tone: 'outside', brief: tr('成交区间外', 'Outside range'), text:
             tr('区间外可挂单，但会受边界限制或等待区间移动', 'Outside-range listing; band limits or delayed execution apply') };
 
         // Both sides use the same priority: band, execution risk, then queue rank.
@@ -3612,7 +3607,7 @@
         if (opposite?.exact) {
             const crosses = isSell ? price <= opposite.value : price >= opposite.value;
             if (crosses) {
-                if (enforcePriceBand() && (opposite.value < bounds.min || opposite.value > bounds.max)) return {
+                if (bounds && (opposite.value < bounds.min || opposite.value > bounds.max)) return {
                     tone: 'limit', brief: isSell ? tr('买一在区间外', 'Bid outside range') : tr('卖一在区间外', 'Ask outside range'),
                     text: tr('价格已跨及区间外的对侧报价，不能仅按报价判断即时成交', 'Price crosses an outside-range counterquote; immediate execution is uncertain') };
                 return { tone: 'other', brief: tr('可能直接成交', 'May execute immediately'), text: isSell ?
@@ -3684,7 +3679,7 @@
             askEmpty: Array.isArray(source.book.orderBooks?.[level]?.asks) && source.book.orderBooks[level].asks.length === 0,
             bidEmpty: Array.isArray(source.book.orderBooks?.[level]?.bids) && source.book.orderBooks[level].bids.length === 0,
             ...(fullBest === null ? {} : { [side]: { value: fullBest, exact: true, text: priceText(fullBest) }, [`${side}Empty`]: false }),
-            bounds: enforcePriceBand() && validPrice(min) && validPrice(max) && min <= max ? { min, max } : null,
+            bounds: priceBounds(min, max),
             price: null, stepPrice: null, reason: '' };
     }
 
@@ -3770,8 +3765,8 @@
             `${tr('左一 / 卖一', 'Lowest ask')} ${ask}`,
             `${tr('右一 / 买一', 'Highest bid')} ${bid}`,
             !modal && base?.recovered ? `${isSell ? tr('页面卖价', 'Displayed ask') : tr('页面买价', 'Displayed bid')} ${base.text} = ${priceText(base.value)}` : '',
-            !enforcePriceBand() ? tr('成交区间限制已关闭', 'Price band limits disabled') :
-                context.bounds ? `${tr('成交区间', 'Tradable range')} ${priceText(context.bounds.min)}–${priceText(context.bounds.max)}` : '',
+            context.bounds ? `${tr('成交区间', 'Tradable range')} ${priceText(context.bounds.min)}–${priceText(context.bounds.max)}` :
+                tr('无有效成交区间，按盘口档位判断', 'No valid band; using book tiers'),
             !modal && context.stepPrice !== null ?
                 `${context.level > 0 ? tr('强化 +', 'Enhanced +') + context.level : tr('普通档距', 'Normal tiers')} · ${isSell ? tr('低一档原价', 'Previous tier before limits') : tr('高一档原价', 'Next tier before limits')} ${priceText(context.stepPrice)}（${tr('档差', 'Gap')} ${priceText(Math.abs(base.value - context.stepPrice))}）` : '',
             !modal && context.price !== null && base?.exact && (isSell ? context.price < base.value : context.price > base.value) ?
@@ -3920,7 +3915,7 @@
     binPrice: marketBinPrice,
     suggestedPrice: suggestedMarketPrice,
     isEnabled: () => state.settings.marketHints && !document.getElementById("mwi-market-tier-style"),
-    enforcePriceBand: () => state.settings.enforcePriceBand,
+    priceBounds: marketPriceBounds,
   });
   render();
   serviceQueue();
