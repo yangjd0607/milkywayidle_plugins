@@ -2,7 +2,7 @@
 // @name           MWI Profit Panel II - 收益2（多步冲泡）
 // @name:en        MWI Profit Panel II - Profit 2 (Multi-step Brewing)
 // @namespace      http://tampermonkey.net/mwi-profit-panel-2
-// @version        20261228.0.10.115
+// @version        20261228.0.10.116
 // @description    milkywayidle游戏利润插件，在右面板添加了根据当前市场数据计算出来的收益详情，掉落记录展示了掉落详情
 // @description:en The milkywayidle game profit plugin adds profit details calculated based on current market data to the right panel, and the drop log displays drop details.
 // @author       MengLan、Q7
@@ -767,17 +767,17 @@
     }
     let _cachedGamePageInstance = null;
     let _pageBridgeInjected = false;
-    const PAGE_BRIDGE_VERSION = '9';
+    const PAGE_BRIDGE_VERSION = '10';
     const PAGE_BRIDGE_EVENT = 'mwi-profit2:go-to-action-v3';
     const PAGE_BRIDGE_I18N_EVENT = 'mwi-profit2:get-i18n-v4';
     const PAGE_BRIDGE_ASSETS_EVENT = 'mwi-profit2:get-assets-v5';
     const PAGE_BRIDGE_SOURCE = `(function(){
 var rootEl=document.documentElement;
-if(window.__MWIProfitPanel2_BridgeV3&&window.__MWIProfitPanel2_BridgeV3.version>=9){
-  if(rootEl){rootEl.dataset.mwiProfit2BridgeReady='1';rootEl.dataset.mwiProfit2BridgeVer='9';}
+if(window.__MWIProfitPanel2_BridgeV3&&window.__MWIProfitPanel2_BridgeV3.version>=10){
+  if(rootEl){rootEl.dataset.mwiProfit2BridgeReady='1';rootEl.dataset.mwiProfit2BridgeVer='10';}
   return;
 }
-if(rootEl){rootEl.dataset.mwiProfit2BridgeReady='1';rootEl.dataset.mwiProfit2BridgeVer='9';}
+if(rootEl){rootEl.dataset.mwiProfit2BridgeReady='1';rootEl.dataset.mwiProfit2BridgeVer='10';}
 function isLiveGame(g,market){
   if(!g||typeof g[market?'handleGoToMarketplace':'handleGoToAction']!=='function')return false;
   if(g._isMounted===false)return false;
@@ -1286,7 +1286,7 @@ function exportItemTooltipsToDom(){
       var state=parent.stateNode&&parent.stateNode.state;
       if(state&&Object.prototype.hasOwnProperty.call(state,'marketListingsView')&&
           Object.prototype.hasOwnProperty.call(state,'marketItemOrderBooks')&&typeof state.itemHrid==='string'){
-        selected={itemHrid:state.itemHrid,enhancementLevel:Number(state.enhancementLevel||0),orderBookState:{ask:null,bid:null}};
+        selected={itemHrid:state.itemHrid,enhancementLevel:Number(state.enhancementLevel||0),orderBookState:{ask:null,bid:null},orderBookQuotes:{ask:null,bid:null}};
         var books=state.marketItemOrderBooks;
         var book=books&&books.itemHrid===selected.itemHrid&&books.orderBooks&&books.orderBooks[selected.enhancementLevel];
         if(book){
@@ -1295,7 +1295,10 @@ function exportItemTooltipsToDom(){
             var side=sides[sideIndex],orders=book[side==='ask'?'asks':'bids'];
             if(Array.isArray(orders)){
               if(orders.length===0)selected.orderBookState[side]=false;
-              else if(orders[0]&&Number.isFinite(orders[0].price)&&orders[0].price>0)selected.orderBookState[side]=true;
+              else if(orders[0]&&Number.isFinite(orders[0].price)&&orders[0].price>0){
+                selected.orderBookState[side]=true;
+                selected.orderBookQuotes[side]=orders[0].price;
+              }
             }
           }
         }
@@ -1318,7 +1321,7 @@ function exportItemTooltipsToDom(){
   if(document.documentElement)document.documentElement.dataset.mwiProfit2ItemTooltipsAck='ok';
 }
 window.__MWIProfitPanel2_BridgeV3={
-  version:9,
+  version:10,
   findGame:function(){var r=findActionRunner();return r&&r.game?r.game:null;},
   goToAction:function(h,c){return navigateTo(h,c,false);},
   goToMarketplace:function(h){return navigateTo(h,0,true);},
@@ -5618,11 +5621,20 @@ setTimeout(function(){findActionRunner();extractGameAssets();},3500);
     function formatNativeItemProfit(itemHrid, orderBookState = null) {
       const item = globals.initClientData_itemDetailMap[itemHrid];
       if (!item || item.equipmentDetail || ['/item_categories/equipment', '/item_categories/charm'].includes(item.categoryHrid)) return '';
-      const marketJson = globals.freshnessMarketJson;
-      if (!marketJson?.market || !globals.characterId || !globals.initCharacterData_characterSkills?.length) return '';
+      const cachedMarketJson = globals.freshnessMarketJson;
+      if (!cachedMarketJson?.market || !globals.characterId || !globals.initCharacterData_characterSkills?.length) return '';
       // Keep live empty/loading books separate from the general valuation cache.
       const cacheKey = JSON.stringify([itemHrid, orderBookState]);
       if (nativeItemProfitCache.has(cacheKey)) return nativeItemProfitCache.get(cacheKey);
+      // Overlay only the currently viewed item, on a private market object.
+      // Ingredient valuations and explicit custom prices keep their usual rules.
+      const marketJson = orderBookState ? { market: Object.create(cachedMarketJson.market) } : cachedMarketJson;
+      if (orderBookState) marketJson.market[item.name] = {
+        ...cachedMarketJson.market[item.name],
+        ask: orderBookState.quotes?.ask ?? -1,
+        bid: orderBookState.quotes?.bid ?? -1,
+        src: 'Profit2LiveBook'
+      };
       clearProfitCalculationCache();
       beginValuationCache(marketJson);
       let html = '';
@@ -5647,6 +5659,9 @@ setTimeout(function(){findActionRunner();extractGameAssets();},3500);
               : t('盘口未就绪，暂不估算', 'Order book pending; unavailable');
             return `<div class="mwi-profit2-native-profit-column"><div class="mwi-profit2-native-profit-heading">${group.label}</div><div class="mwi-profit2-native-profit-row">${notice}</div></div>`;
           }
+          if (orderBookState && !(orderBookState.quotes?.[group.sellMode] > 0)) {
+            return `<div class="mwi-profit2-native-profit-column"><div class="mwi-profit2-native-profit-heading">${group.label}</div><div class="mwi-profit2-native-profit-row">${t('当前报价未确认，暂不估算', 'Current quote unconfirmed; unavailable')}</div></div>`;
+          }
           const priceModes = { buyMode: 'ask', sellMode: group.sellMode };
           const rows = [];
           for (const candidate of candidates) {
@@ -5661,22 +5676,26 @@ setTimeout(function(){findActionRunner();extractGameAssets();},3500);
               const alchemyLabel = isAlchemy ? ({ coinify: t('点金', 'Coinify'), decompose: t('分解', 'Decompose'), transmute: t('转化', 'Transmute') })[action.subType] : '';
               const label = isAlchemy ? `${alchemyLabel} · ${result.catalystName || t('无催化剂', 'No catalyst')}`
                 : config ? t('自选', 'Custom') : '';
-              rows.push({ label, steps, title: result.actionNames, profit: result.profitPerDay,
+              const missingInputQuote = orderBookState && !(orderBookState.quotes?.ask > 0) &&
+                !(globals.profitSettings.customPrices?.[item.name]?.ask > 0) &&
+                result.inputItems?.some(input => input.itemHrid === itemHrid && input.count > 0);
+              rows.push({ label, steps, title: result.actionNames, profit: missingInputQuote ? null : result.profitPerDay,
+                unavailable: missingInputQuote,
                 missing: result.scrollSimulationMissing?.length > 0 });
             }
           }
-          rows.sort((a, b) => b.profit - a.profit);
+          rows.sort((a, b) => (b.profit ?? -Infinity) - (a.profit ?? -Infinity));
           if (!rows.length) return '';
           const best = rows[0].profit;
-          const complete = rows.every(row => !row.missing);
+          const complete = rows.every(row => !row.missing && !row.unavailable);
           const showStepBadges = rows.some(row => row.steps > 1);
           const tolerance = Math.max(1e-6, Math.abs(best) * Number.EPSILON * 16);
           return `<div class="mwi-profit2-native-profit-column"><div class="mwi-profit2-native-profit-heading">${group.label}</div>${rows.map(row => {
             const optimal = complete && Math.abs(row.profit - best) <= tolerance;
-            const title = escapeHtml(`${row.title} · ${Math.round(row.profit).toLocaleString()}/${t('天', 'day')}`);
+            const title = escapeHtml(row.unavailable ? row.title : `${row.title} · ${Math.round(row.profit).toLocaleString()}/${t('天', 'day')}`);
             const stepTitle = escapeHtml(`${row.steps}${t('步', '-step')}`);
             const badge = showStepBadges ? `<span class="mwi-profit2-native-profit-step" role="img" aria-label="${stepTitle}" title="${stepTitle}">${row.steps}</span>` : '';
-            return `<div class="mwi-profit2-native-profit-row${optimal ? ' mwi-profit2-native-profit-best' : ''}" title="${title}">${row.label ? `<span class="mwi-profit2-native-profit-label">${escapeHtml(row.label)}</span>` : ''}<span class="mwi-profit2-native-profit-value">${badge}<span>${formatNumber(row.profit)}</span></span></div>`;
+            return `<div class="mwi-profit2-native-profit-row${optimal ? ' mwi-profit2-native-profit-best' : ''}" title="${title}">${row.label ? `<span class="mwi-profit2-native-profit-label">${escapeHtml(row.label)}</span>` : ''}<span class="mwi-profit2-native-profit-value">${badge}<span>${row.unavailable ? t('缺少原料买价，无法估算', 'Input ask unavailable') : formatNumber(row.profit)}</span></span></div>`;
           }).join('')}</div>`;
         }).filter(Boolean);
         if (columns.length) html = `<div class="mwi-profit2-native-profit-heading">${t('日利 · 收益2', 'Profit/day · Profit 2')}</div><div class="mwi-profit2-native-profit-grid">${columns.join('')}</div>${missing.size ? `<div style="margin-top:4px; color:#ffd54f;">${t('部分卷轴数据未就绪，暂按当前状态', 'Some scroll data unavailable; using current state')}</div>` : ''}`;
@@ -5724,10 +5743,79 @@ setTimeout(function(){findActionRunner();extractGameAssets();},3500);
       if (levelText && !/^\+\d+$/.test(levelText)) return null;
       return { itemHrid: matches[0], enhancementLevel: levelText ? Number(levelText.slice(1)) : 0 };
     }
+    function readProfitBookPrice(cell) {
+      const nodes = cell ? [cell, ...cell.querySelectorAll('[title], [aria-label]')] : [];
+      const values = nodes.flatMap(node => [node.getAttribute('title'), node.getAttribute('aria-label')]);
+      values.unshift(cell?.textContent);
+      for (const value of values) {
+        const clean = String(value || '').replace(/[,\s\u00a0\u202f]/g, '');
+        if (/^\d+(?:\.\d+)?$/.test(clean) && Number(clean) > 0) return Number(clean);
+      }
+      return null;
+    }
+    function profitBookPriceMatchesLabel(price, label) {
+      if (!(Number.isFinite(price) && price > 0) || !label) return false;
+      const clean = label.replace(/[,\s\u00a0\u202f]/g, '');
+      if (/^\d+(?:\.\d+)?$/.test(clean)) return Number(clean) === price;
+      const short = clean.match(/^(\d+(?:\.(\d+))?)([kmbt])$/i);
+      if (!short) return false;
+      const scale = { k: 1e3, m: 1e6, b: 1e9, t: 1e12 }[short[3].toLowerCase()];
+      const low = Number(short[1]) * scale;
+      return price >= low && price < low + scale / 10 ** (short[2]?.length || 0);
+    }
+    function readRenderedMarketBookState(host) {
+      const panel = host.closest('[class*="MarketplacePanel_marketListings__"]') || host.closest(MARKET_PANEL_SELECTOR);
+      // undefined means this side has no rendered ladder. null means a ladder
+      // exists but its rows are not confirmed; neither one means an empty book.
+      const state = { ask: undefined, bid: undefined, quotes: { ask: null, bid: null }, labels: { ask: null, bid: null } };
+      if (!panel) return state;
+      const hasNativeClass = (el, key) => [...(el?.classList || [])].some(name => name.startsWith(`MarketplacePanel_${key}__`));
+      const text = el => (el?.textContent || '').replace(/[\s\u00a0\u202f]+/g, ' ').trim();
+      for (const table of panel.querySelectorAll('table')) {
+        if (table.closest('[class*="MarketplacePanel_marketListings__"]') !== host.closest('[class*="MarketplacePanel_marketListings__"]')) continue;
+        const header = table.tHead?.rows[0] || [...table.rows].find(row => row.querySelector('th'));
+        if (!header) continue;
+        const labels = [...header.cells].map(text);
+        const askColumn = labels.findIndex(label => /出售价|出售價|出售价格|出售價格|卖出价|賣出價|卖价|賣價|ask\s*price|sell\s*price/i.test(label));
+        const bidColumn = labels.findIndex(label => /收购价|收購價|收购价格|收購價格|收单价|收單價|买入价|買入價|买价|買價|bid\s*price|buy\s*price/i.test(label));
+        // Enhancement summaries contain both prices and are not order books.
+        if (askColumn >= 0 && bidColumn >= 0) continue;
+        const side = askColumn >= 0 ? 'ask' : bidColumn >= 0 ? 'bid'
+          : hasNativeClass(header, 'asks') ? 'ask' : hasNativeClass(header, 'bids') ? 'bid' : null;
+        if (!side) continue;
+        const priceColumn = askColumn >= 0 ? askColumn : bidColumn >= 0 ? bidColumn : 1;
+        const quantityColumn = Math.max(0, labels.findIndex(label => /^(数量|數量|quantity)$/i.test(label)));
+        const bodyRows = [...table.rows].filter(row => row !== header && !row.querySelector('th'));
+        const specialRow = row => ['hiddenListing', 'hiddenListingsSeparator', 'outsideRangeSeparator'].some(key => hasNativeClass(row, key));
+        const blank = bodyRows.every(row => !text(row) && !specialRow(row) &&
+          !row.querySelector('button, [role="button"], input, img, svg, [class*="Button_button"]'));
+        const orderRows = bodyRows.filter(row => {
+          if (specialRow(row) || row.cells.length <= Math.max(priceColumn, quantityColumn) ||
+              row.cells[priceColumn].colSpan !== 1 || row.cells[quantityColumn].colSpan !== 1) return false;
+          const price = text(row.cells[priceColumn]).replace(/\s/g, '');
+          return /^\d[\d,.]*[kmbt]?$/i.test(price) && Number.parseFloat(price.replace(/,/g, '')) > 0 &&
+            /\d/.test(text(row.cells[quantityColumn])) &&
+            !!row.querySelector('button, [role="button"], [class*="Button_button"]');
+        });
+        const value = orderRows.length ? true : blank ? false : null;
+        const firstBodyRow = bodyRows.find(row => !specialRow(row) && text(row));
+        const firstOrder = orderRows[0] === firstBodyRow ? orderRows[0] : null;
+        const priceCell = firstOrder?.cells[priceColumn];
+        const quote = readProfitBookPrice(priceCell);
+        const label = text(priceCell);
+        // Conflicting duplicate ladders are unknown, never an invented quote.
+        const duplicate = state[side] !== undefined;
+        state.quotes[side] = !duplicate || state.quotes[side] === quote ? quote : null;
+        state.labels[side] = !duplicate || state.labels[side] === label ? label : null;
+        state[side] = state[side] === undefined || state[side] === value ? value : null;
+      }
+      return state;
+    }
     function readMarketItemProfitIdentity(host) {
+      let bridgeIdentity = null;
       try {
         const identity = JSON.parse(host.dataset.mwiProfit2MarketItem || 'null');
-        if (identity?.itemHrid && Number.isFinite(identity.enhancementLevel)) return identity;
+        if (identity?.itemHrid && Number.isFinite(identity.enhancementLevel)) bridgeIdentity = identity;
       } catch (_) {}
       // Read only native item icons. If plugin controls introduce multiple
       // possible items, wait for the exact page bridge identity instead.
@@ -5745,7 +5833,26 @@ setTimeout(function(){findActionRunner();extractGameAssets();},3500);
         const identity = { itemHrid, enhancementLevel: level ? Number(level.replace('+', '').trim()) : 0 };
         items.set(`${itemHrid}:${identity.enhancementLevel}`, identity);
       }
-      return items.size === 1 ? items.values().next().value : null;
+      // Bind rendered ladders to the item actually shown. A class instance can
+      // already hold the next selection while React still displays the old one.
+      const identity = items.size === 1 ? items.values().next().value : bridgeIdentity;
+      if (!identity) return null;
+      const sameBridgeItem = bridgeIdentity?.itemHrid === identity.itemHrid && bridgeIdentity?.enhancementLevel === identity.enhancementLevel;
+      const orderBookState = { ask: null, bid: null, ...(sameBridgeItem ? bridgeIdentity.orderBookState : {}) };
+      const bridgeQuotes = sameBridgeItem ? bridgeIdentity.orderBookQuotes || {} : {};
+      orderBookState.quotes = { ask: null, bid: null };
+      const rendered = readRenderedMarketBookState(host);
+      for (const side of ['ask', 'bid']) {
+        // A rendered header plus empty body is a loaded empty side, even when
+        // an old snapshot or inaccessible React state disagrees or is missing.
+        if (rendered[side] !== undefined) orderBookState[side] = rendered[side];
+        if (orderBookState[side] !== true) continue;
+        if (rendered.quotes[side] > 0) orderBookState.quotes[side] = rendered.quotes[side];
+        else if (rendered[side] === undefined || profitBookPriceMatchesLabel(bridgeQuotes[side], rendered.labels[side])) {
+          if (Number.isFinite(bridgeQuotes[side]) && bridgeQuotes[side] > 0) orderBookState.quotes[side] = bridgeQuotes[side];
+        }
+      }
+      return { ...identity, orderBookState };
     }
     function updateMarketItemProfitLayout(host, section) {
       const info = section.parentElement;
