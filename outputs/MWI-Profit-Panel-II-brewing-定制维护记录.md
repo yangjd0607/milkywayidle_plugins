@@ -6,7 +6,7 @@
 
 | 用途 | 文件 / 版本 |
 | --- | --- |
-| 当前交付源码 | `MWI-Profit-Panel-II-brewing.user.js`，`20261228.0.10.116` |
+| 当前交付源码 | `MWI-Profit-Panel-II-brewing.user.js`，`20261228.0.10.117` |
 | 当前未经修改的上游基线 | `upstream/MWI-Profit-Panel-II-20261225.0.11.5.user.js` |
 | 最初未经修改的上游基线 | `upstream/MWI-Profit-Panel-II-20261119.0.10.93.user.js` |
 | 完整维护约束 | 工作区根目录 `AGENTS.md`，交付副本 `outputs/AGENTS.md` |
@@ -32,6 +32,7 @@
 | 页面桥接隔离与市场导航 | `PAGE_BRIDGE_SOURCE`、`navigateInGame`、`goToGameAction`、`goToGameMarketplace` | 翻译/图标/导航桥接使用私有标识；动作和市场导航共用原生处理器发现、DOM事件回执及回退路径。桥接模板不能引用隔离环境中的helper。 |
 | Tab与弹窗并存 | `waitForPannels`、`setupTabSwitching`、`deactivateProfitPanels`、`Profit2Modal` | 独立收益2 tab，协同收起各面板，原生dialog承载设置/赞助；不重复加载Bootstrap JS。 |
 | 掉落记录并存 | 原版存在判断与本实例掉落DOM标识 | 原版存在时不重复插入统计；独立启用收益2时保留统计。实际统计不使用模拟卷轴增益。 |
+| 卡片/市场盘口同步 | `knownProfitBooks`、`rememberProfitBook`、`createProfitMarketSnapshot`、`applyProfitBookAvailability` | 本会话已确认盘口接入卡片/悬浮/市场，缺挂单不给备用日利或最优，原料净买卖及自制中间品区别检查，角色隔离和缓存刷新。 |
 | 市场图标右侧日利 | `refreshMarketItemProfits`、`readMarketItemProfitIdentity`、`updateMarketItemProfitLayout`、`readRenderedMarketBookState`、页面桥接v10 | 复用悬停日利计算/样式/缓存，使用原生infoContainer右侧空列，窄区域移到图标下方，切物品清理并刷新，市场操作保持原样。 |
 | 原生物品悬浮日利 | `setupNativeItemProfitTooltips`、`getNativeItemProfitCandidates`、`formatNativeItemProfit`、`exportItemTooltipsToDom` | 收益2内所有非装备物品按当前分类/筛选追加高买高卖和高买低卖日利，合法多步、两列独立排序最优绿色；显式价格参数，不改变全局模式。 |
 | 单双击分流 | `setupClickActions`、`pendingProfit2CardClick`、`getProfit2MarketItemHrid` | 单击等待500ms后跳行动；双击取消等待并开市场，自动/手动多步均打开最终成品。稳定结果键兼容两次点击间卡片刷新，换角色/收起面板取消待跳转。 |
@@ -73,6 +74,15 @@
 - 原生定义链：物品 `scrollDetail.personalBuffTypeHrid` → `personalBuffTypeDetailMap` 的 `buff` 和 `usableInActionTypeMap`。定义表从WebSocket初始化和本地 `initClientData` 缓存加载，不要求先使用卷轴。
 - 当前贡献读取 `personalActionTypeBuffsMap` 精确buff类型，缺定义时才回退当前/记忆中已确认正增益；按角色和动作类型记忆，避免重复叠加、误删其他增益或把采集当美食。
 - 未就绪时保留日利、利润率、步数，未知贡献暂按实际状态并提示；收到数据后自动重算。不猜固定值、不清空卡片，不增加全局“最高日利”摘要。
+
+### 收益2与市场盘口同步
+
+- `.117` 收益2卡片、卡片悬浮、原生物品悬浮和市场日利共用本次会话已确认的普通等级盘口记录（knownProfitBooks）。从页面及已收到的原生market_item_order_books_updated更新，不新增行情请求；API备用估值不得覆盖已确认空侧。离开市场或切到收益2后仍使用这些记录，角色切换/重连初始化清空，不持久化、不同角色不串用。未观察到盘口的物品继续原API行情估值，不猜其空侧。
+- GenerateDom与悬浮都通过createProfitMarketSnapshot传入私有盘口映射，getItemValuation只对该副本读取已确认报价，空/未知侧不给备用报价；原全局行情及实际掉落统计不受模拟影响。自定义原料价格（含0）仍按原设置使用。
+- 按收益2当前买卖模式判断：高卖需要卖单参考，低卖需要买单参考；已确认缺失对应挂单时，卡片日利显示灰色“无买单/无卖单”，利润率显示“—”，不标最优金色，也不按备用利润参与利润排序；有单但价格/状态不明时显示“待报价/待盘口”。经验模式仍保留经验数值，多步步数和任务边框保留。
+- 原料或副产物若已有确认盘口，也按实际所用买/卖侧检查。多步只检查最终净买入原料及净卖出产物，中间自制升级品不误判为要买；一步不可估算时不可把同一状态直接带到合法自制多步。卡片悬浮在无法估算时明确具体物品/原因，保留流程标题、原料/产出数量和经验，不显示虚假的利润表。
+- 观察到新盘口后失效缓存并重算可见收益2，隐藏面板标脏下次切换刷新；有单恢复数字、利润率及判优。原生物品悬浮与市场块使用同一记录及规则，任务速度继续保持`.113`，不重引入`.112`。
+- 最小手动确认：刷新后先打开确认无买单物品的市场，再关市场回收益2并选高买低卖，对应一步/多步卡片应显示“无买单”、利润率“—”、无最优金色；高买高卖在卖单和所需报价完整时仍有值。打开有买单物品后再回收益2应恢复数字；未查看过市场的其他物品保持原API估值。无需生产或交易。本轮仅语法检查，未连接登录后游戏验证。
 
 ### 市场当前物品旁的日利
 
@@ -152,6 +162,7 @@
 | `.114` | 新增市场当前物品图标最右侧日利；复用原生网格空列及悬停计算，窄区域换行，读原生当前物品及清理旧块，保持`.113`任务计算。 |
 | `.115` | 当前市场盘口确认无买单／卖单时，对应日利列显示无法估算，加载中不沿用旧值；当前物品悬浮介绍同步，缓存隔离、盘口变化刷新；不修改全局估值和任务公式。 |
 | `.116` | 页面订单表优先识别两侧有单/空表；将当前物品准确报价用于只读日利估值，修复有单误判未就绪及空单备用估值，按报价隔离缓存；其他材料仍按缓存/自定义价。 |
+| `.117` | 收益2卡片及卡片悬浮同步已确认盘口，离开市场仍保留本会话记录；按所选买卖模式显示无单/待报价、利润率—、无最优，报价恢复后重算，未观察物品仍用API估值。 |
 
 未记录具体旧版本号的需求以本文件当前规则为准，不补造历史。
 

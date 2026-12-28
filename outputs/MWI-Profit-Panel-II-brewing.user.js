@@ -2,7 +2,7 @@
 // @name           MWI Profit Panel II - 收益2（多步冲泡）
 // @name:en        MWI Profit Panel II - Profit 2 (Multi-step Brewing)
 // @namespace      http://tampermonkey.net/mwi-profit-panel-2
-// @version        20261228.0.10.116
+// @version        20261228.0.10.117
 // @description    milkywayidle游戏利润插件，在右面板添加了根据当前市场数据计算出来的收益详情，掉落记录展示了掉落详情
 // @description:en The milkywayidle game profit plugin adds profit details calculated based on current market data to the right panel, and the drop log displays drop details.
 // @author       MengLan、Q7
@@ -179,6 +179,91 @@
       }
     }
     var globals = new GlobalState();
+    // Session-only, character-isolated observations. API estimates never erase
+    // a confirmed empty side; only a subsequent observed book can replace it.
+    const knownProfitBooks = new Map();
+    function rememberProfitBook(identity) {
+      if (!globals.characterId || identity?.enhancementLevel !== 0 || !identity.itemHrid || !identity.orderBookState) return;
+      const source = identity.orderBookState;
+      const book = { ask: source.ask ?? null, bid: source.bid ?? null, quotes: {} };
+      for (const side of ['ask', 'bid']) {
+        const value = source.quotes?.[side];
+        book.quotes[side] = book[side] === true && Number.isFinite(value) && value > 0 ? value : null;
+      }
+      if (JSON.stringify(knownProfitBooks.get(identity.itemHrid)) === JSON.stringify(book)) return;
+      knownProfitBooks.set(identity.itemHrid, book);
+      nativeItemProfitCache.clear();
+      debounceRefreshProfitPanel();
+    }
+    function rememberProfitBookPayload(payload) {
+      if (!payload?.itemHrid || !payload.orderBooks?.[0]) return;
+      const level = payload.orderBooks[0];
+      const orderBookState = { ask: null, bid: null, quotes: {} };
+      for (const [side, field] of [['ask', 'asks'], ['bid', 'bids']]) {
+        const orders = level[field];
+        if (!Array.isArray(orders)) continue;
+        if (!orders.length) orderBookState[side] = false;
+        else if (Number.isFinite(orders[0]?.price) && orders[0].price > 0) {
+          orderBookState[side] = true;
+          orderBookState.quotes[side] = orders[0].price;
+        }
+      }
+      rememberProfitBook({ itemHrid: payload.itemHrid, enhancementLevel: 0, orderBookState });
+    }
+    function clearKnownProfitBooks() {
+      if (!knownProfitBooks.size) return;
+      knownProfitBooks.clear();
+      nativeItemProfitCache.clear();
+      debounceRefreshProfitPanel();
+    }
+    function createProfitMarketSnapshot(source, itemHrid = null, book = null) {
+      const books = new Map(knownProfitBooks);
+      if (itemHrid && book) books.set(itemHrid, book);
+      return books.size ? { market: source.market, profit2Books: books } : source;
+    }
+    function applyProfitBookAvailability(result, action, marketJson, priceModes = {}) {
+      delete result.marketUnavailableReason;
+      delete result.marketUnavailableLabel;
+      const books = marketJson?.profit2Books;
+      if (!books?.size) return result;
+      const buyMode = priceModes.buyMode || result.buyMode || globals.profitSettings.materialPriceMode || 'bid';
+      const sellMode = priceModes.sellMode || result.sellMode || globals.profitSettings.productPriceMode || 'ask';
+      const problem = (hrid, side, purchasing = false) => {
+        const book = books.get(hrid);
+        if (!book) return null;
+        const item = globals.initClientData_itemDetailMap[hrid];
+        if (!item?.isTradable || hrid === '/items/coin') return null;
+        const customPrice = globals.profitSettings.customPrices?.[item.name]?.[side];
+        if (purchasing && Number.isFinite(customPrice) && customPrice >= 0) return null;
+        if (book[side] === true && book.quotes?.[side] > 0) return null;
+        const label = book[side] === false ? side === 'bid' ? t('无买单', 'No bids') : t('无卖单', 'No asks')
+          : book[side] === true ? t('待报价', 'No quote') : t('待盘口', 'Pending');
+        return { label, reason: `${getItemName(hrid)}：${label}${t('，无法估算日利', '; daily profit unavailable')}` };
+      };
+      const primary = action.outputItems?.[0]?.itemHrid || (action.dropTable?.length === 1 ? action.dropTable[0].itemHrid : null);
+      let unavailable = problem(primary, sellMode);
+      for (const output of result.outputItems || []) {
+        if (!unavailable && output.itemHrid && output.count > 0 && !output.isNonTax) unavailable = problem(output.itemHrid, sellMode);
+      }
+      for (const input of result.inputItems || []) {
+        if (!unavailable && input.itemHrid && input.count > 0) unavailable = problem(input.itemHrid, buyMode, true);
+      }
+      if (unavailable) {
+        result.marketUnavailableReason = unavailable.reason;
+        result.marketUnavailableLabel = unavailable.label;
+        result.isBestBrewingPlan = false;
+        delete result.brewingPlanComparison;
+      }
+      return result;
+    }
+    function profit2CardMargin(result) {
+      return result.marketUnavailableReason ? '—' : `${result.ProfitMargin.toFixed(0)}%`;
+    }
+    function formatUnavailableProfitTooltip(data) {
+      const rows = (items, heading) => !items?.length ? '' : `<div class="ItemTooltipText_name__2JAHA">${heading}</div><table style="width:100%;"><tbody>${items.map(item => `<tr><td>${escapeHtml(item.name || getItemName(item.itemHrid))}</td><td style="text-align:right;">${formatNumber(item.countPerHour || 0)}</td></tr>`).join('')}</tbody></table>`;
+      return `<div class="ItemTooltipText_name__2JAHA">${escapeHtml(data.actionNames || '')}</div><div style="color:#b26a00; margin:4px 0;">${escapeHtml(data.marketUnavailableReason)}</div><div>${t('每小时经验值：', 'Experience/h: ')}${formatNumber(data.expPerHour || 0)}</div>${rows(data.inputItems, t('原料 · 每小时数量', 'Inputs · count/h'))}${rows(data.outputItems, t('产出 · 每小时数量', 'Outputs · count/h'))}`;
+    }
+
 
     /**
      * 新增：国际化辅助函数
@@ -316,6 +401,12 @@
             medianAsk: cAsk,
             medianBid: cBid
           };
+        }
+
+        const liveBook = marketJson?.profit2Books?.get(hrid);
+        if (liveBook) {
+          const quote = side => liveBook[side] === true && liveBook.quotes?.[side] > 0 ? liveBook.quotes[side] : 0;
+          return { ask: quote('ask'), bid: quote('bid'), medianAsk: quote('ask'), medianBid: quote('bid') };
         }
 
         // 检查市场数据：如果是 'Init' 状态，说明没有从市场API获取到任何有效挂单（仅存了初始的 NPC 售出底价），应采用官方定价
@@ -4069,7 +4160,7 @@ setTimeout(function(){findActionRunner();extractGameAssets();},3500);
       // 每小时利润
       const profitPerHour = outputPerHour[sellMode] - expendPerHour;
       const profitPerDay = profitPerHour * 24;
-      return {
+      return applyProfitBookAvailability({
         actionNames: getActionName(action.hrid),
         scrollSimulationMissing: scrollSimulation.missing,
         actionHrid,
@@ -4135,7 +4226,7 @@ setTimeout(function(){findActionRunner();extractGameAssets();},3500);
           epiphany: effectiveEpiphany,
           prosperityCoinsPerAction
         }
-      };
+      }, action, marketJson, { buyMode, sellMode });
     }
 
     // Automatic brewing cards use the upstream steady-state evaluator.
@@ -4200,6 +4291,7 @@ setTimeout(function(){findActionRunner();extractGameAssets();},3500);
           entries.push({ action, chain: [...chain], result });
         }
       }
+      for (const entry of entries) applyProfitBookAvailability(entry.result, entry.action, marketJson, priceModes);
       markBestBrewingPlans(entries);
       return entries;
     }
@@ -4215,7 +4307,7 @@ setTimeout(function(){findActionRunner();extractGameAssets();},3500);
       for (const group of groups.values()) {
         // A lone recipe has no alternative to compare. Unknown simulated buffs
         // must not produce a misleading recommendation.
-        if (group.length < 2 || group.some(result => result.scrollSimulationMissing?.length || !Number.isFinite(result.profitPerDay))) continue;
+        if (group.length < 2 || group.some(result => result.marketUnavailableReason || result.scrollSimulationMissing?.length || !Number.isFinite(result.profitPerDay))) continue;
         const bestProfit = Math.max(...group.map(result => result.profitPerDay));
         const tolerance = Math.max(1e-6, Math.abs(bestProfit) * Number.EPSILON * 16);
         const comparison = group.map(result => ({
@@ -4818,7 +4910,7 @@ setTimeout(function(){findActionRunner();extractGameAssets();},3500);
       const singleStepProfitPerDay = singleStepRes?.profitPerDay || 0;
       const profitDiffPerDay = profitPerDay - singleStepProfitPerDay;
       const singleStepCostPerItem = singleStepRes?.costPerItem || 0;
-      return {
+      return applyProfitBookAvailability({
         isMultiStep: true,
         configId,
         actionHrid: rootAction.hrid,
@@ -4863,7 +4955,7 @@ setTimeout(function(){findActionRunner();extractGameAssets();},3500);
         materialCostPerItem,
         drinkCostPerItem,
         autoOptimize: false
-      };
+      }, rootAction, marketJson, { buyMode, sellMode });
     }
 
     /**
@@ -5378,6 +5470,7 @@ setTimeout(function(){findActionRunner();extractGameAssets();},3500);
     }
     function GenerateDom(marketJson) {
       if (!marketJson?.market) throw new Error("Market data unavailable");
+      marketJson = createProfitMarketSnapshot(marketJson);
       clearProfitCalculationCache();
       const rawActionTypes = Array.isArray(globals.profitSettings?.actionCategories) ? globals.profitSettings.actionCategories.filter(Boolean) : [];
       if (rawActionTypes.length === 0) {
@@ -5434,16 +5527,16 @@ setTimeout(function(){findActionRunner();extractGameAssets();},3500);
                 const exp = result.expPerHour || 0;
                 if (exp < 1000) mainDisplayText = Math.floor(exp).toString();else if (exp < 1000000) mainDisplayText = Math.floor(exp / 1000) + 'K';else if (exp < 1000000000) mainDisplayText = Math.floor(exp / 1000000) + 'M';else mainDisplayText = Math.floor(exp / 1000000000) + 'B';
               } else {
-                mainDisplayText = formatNumber(result.profitPerDay);
+                mainDisplayText = result.marketUnavailableLabel || formatNumber(result.profitPerDay);
               }
-              const isAuto = result.autoOptimize === true;
+              const isAuto = result.autoOptimize === true && !result.marketUnavailableReason;
               const stepBadgeText = isAuto ? result.recommendationType === 'single_step' ? globals.isZHInGameSetting ? '优·买' : 'Opt·1S' : `${globals.isZHInGameSetting ? '优' : '★'}·${result.actualStepCount}${globals.isZHInGameSetting ? '步' : 'S'}` : `${result.actualStepCount}${globals.isZHInGameSetting ? '步' : 'S'}`;
               const badgeBg = isAuto ? result.recommendationType === 'single_step' ? 'rgba(211, 84, 0, 0.92)' : 'rgba(27, 127, 58, 0.92)' : 'rgba(0, 123, 167, 0.9)';
               const outlineColor = isAuto ? 'rgba(85, 239, 196, 0.7)' : 'rgba(129, 236, 236, 0.55)';
               const stepBadgeHtml = `<div class="mwi-profit2-multistep-badge" style="position: absolute; bottom: 2px; left: 2px; padding: 0 3px; border-radius: 3px; background: ${badgeBg}; color: #e0f7fa; font-size: 9px; font-weight: bold; line-height: 13px; z-index: 3; pointer-events: none; text-shadow: none; box-shadow: 0 0 2px rgba(0,0,0,0.8);">${stepBadgeText}</div>`;
-              const actionHtml = `<div class="Item_itemContainer__x7kH1" style="position: relative;"><div><div class="Item_item__2De2O Item_clickable__3viV6 MWIProfit2-item" style="${result.allLevelsMet ? "" : "background-color: var(--color-midnight-800);"} outline: 1px solid ${outlineColor}; outline-offset: -1px;" data-mwi-profit2-key="${safeKey}"><div class="Item_iconContainer__5z7j4"><svg role="img" aria-label="${escapeHtml(result.actionNames)}" class="Icon_icon__2LtL_" width="100%" height="100%"><use data-mwi-profit2-icon="1" href="${actionIconHref}"></use></svg></div>${stepBadgeHtml}<div class="mwi-profit2-text" style="z-index: 2; position: absolute; top: 2px; left: 2px; text-align: left; color: ${textColor}; text-shadow: 1px 1px 2px black, 0 0 1em black;">${mainDisplayText}</div><div class="Item_count__1HVvv">${result.ProfitMargin.toFixed(0)}%</div></div></div></div>`;
+              const actionHtml = `<div class="Item_itemContainer__x7kH1" style="position: relative;"><div><div class="Item_item__2De2O Item_clickable__3viV6 MWIProfit2-item" style="${result.allLevelsMet ? "" : "background-color: var(--color-midnight-800);"} outline: 1px solid ${outlineColor}; outline-offset: -1px;" data-mwi-profit2-key="${safeKey}"><div class="Item_iconContainer__5z7j4"><svg role="img" aria-label="${escapeHtml(result.actionNames)}" class="Icon_icon__2LtL_" width="100%" height="100%"><use data-mwi-profit2-icon="1" href="${actionIconHref}"></use></svg></div>${stepBadgeHtml}<div class="mwi-profit2-text" style="z-index: 2; position: absolute; top: 2px; left: 2px; text-align: left; color: ${result.marketUnavailableReason && displayMode === 'profit' ? '#b0b7c3' : textColor}; text-shadow: 1px 1px 2px black, 0 0 1em black;">${mainDisplayText}</div><div class="Item_count__1HVvv">${profit2CardMargin(result)}</div></div></div></div>`;
               msCards.push({
-                profitPerHour: result.profitPerHour,
+                profitPerHour: result.marketUnavailableReason ? -Infinity : result.profitPerHour,
                 expPerHour: result.expPerHour || 0,
                 actionHtml
               });
@@ -5494,12 +5587,12 @@ setTimeout(function(){findActionRunner();extractGameAssets();},3500);
             const result = entry.result || ProfitCaculation(action, marketJson, true);
 
             // 炼金动作：隐藏利润为负（亏损）的动作
-            if (isAlchemyType && alchemyHideNegativeProfit && (result.profitPerHour < 0 || result.profitPerDay < 0)) {
+            if (isAlchemyType && !result.marketUnavailableReason && alchemyHideNegativeProfit && (result.profitPerHour < 0 || result.profitPerDay < 0)) {
               continue;
             }
 
             // 炼金动作：排除日利润低于设定阈值（默认 10M）的动作
-            if (isAlchemyType && alchemyMinProfitFilter && result.profitPerDay < alchemyMinProfitThreshold) {
+            if (isAlchemyType && !result.marketUnavailableReason && alchemyMinProfitFilter && result.profitPerDay < alchemyMinProfitThreshold) {
               continue;
             }
 
@@ -5521,16 +5614,16 @@ setTimeout(function(){findActionRunner();extractGameAssets();},3500);
                 mainDisplayText = Math.floor(exp / 1000000000) + 'B';
               }
             } else {
-              mainDisplayText = formatNumber(result.profitPerDay);
+              mainDisplayText = result.marketUnavailableLabel || formatNumber(result.profitPerDay);
             }
             const taskBorderStyle = result.isInTaskList ? "outline: 2px solid #ffca28; outline-offset: -2px; box-shadow: 0 0 6px rgba(255, 202, 40, 0.7);" : "";
             const autoBrewingBadge = result.stepCount > 1 ? `<div class="mwi-profit2-brewing-step-badge" style="position:absolute; bottom:2px; left:2px; z-index:3; ${BREWING_ACCENT_STYLE} font-size:14px; line-height:16px; font-weight:bold; pointer-events:none;">${result.stepCount}</div>` : '';
             const profitMarginStyle = result.isBestBrewingPlan ? ' style="color: #ffd700;"' : '';
             const catalystIcon = result.catalystIcon || action.catalystIcon;
             const catalystBadgeHtml = catalystIcon ? `<div class="mwi-profit2-catalyst-badge" style="position: absolute; bottom: 2px; left: 2px; width: 16px; height: 16px; z-index: 3; pointer-events: none; filter: drop-shadow(0 0 2px rgba(0,0,0,0.85));"><svg class="Icon_icon__2LtL_" width="100%" height="100%" viewBox="0 0 32 32"><use data-mwi-profit2-icon="1" href="${getSvg(catalystIcon)}"></use></svg></div>` : '';
-            const actionHtml = `<div class="Item_itemContainer__x7kH1" style="position: relative;"><div><div class="Item_item__2De2O Item_clickable__3viV6 MWIProfit2-item" style="${levelEngouth ? "" : "background-color: var(--color-midnight-800);"} ${taskBorderStyle}" data-mwi-profit2-key="${safeKey}"><div class="Item_iconContainer__5z7j4"><svg role="img" aria-label="${escapeHtml(result.actionNames)}" class="Icon_icon__2LtL_" width="100%" height="100%"><use data-mwi-profit2-icon="1" href="${actionIconHref}"></use></svg></div>${catalystBadgeHtml}${autoBrewingBadge}<div class="mwi-profit2-text" style="z-index: 2; position: absolute; top: 2px; left: 2px; text-align: left; color: ${textColor}; text-shadow: 1px 1px 2px black, 0 0 1em black;">${mainDisplayText}</div><div class="Item_count__1HVvv"${profitMarginStyle}>${result.ProfitMargin.toFixed(0)}%</div></div></div></div>`;
+            const actionHtml = `<div class="Item_itemContainer__x7kH1" style="position: relative;"><div><div class="Item_item__2De2O Item_clickable__3viV6 MWIProfit2-item" style="${levelEngouth ? "" : "background-color: var(--color-midnight-800);"} ${taskBorderStyle}" data-mwi-profit2-key="${safeKey}"><div class="Item_iconContainer__5z7j4"><svg role="img" aria-label="${escapeHtml(result.actionNames)}" class="Icon_icon__2LtL_" width="100%" height="100%"><use data-mwi-profit2-icon="1" href="${actionIconHref}"></use></svg></div>${catalystBadgeHtml}${autoBrewingBadge}<div class="mwi-profit2-text" style="z-index: 2; position: absolute; top: 2px; left: 2px; text-align: left; color: ${result.marketUnavailableReason && displayMode === 'profit' ? '#b0b7c3' : textColor}; text-shadow: 1px 1px 2px black, 0 0 1em black;">${mainDisplayText}</div><div class="Item_count__1HVvv"${profitMarginStyle}>${profit2CardMargin(result)}</div></div></div></div>`;
             actionsHtmlResult.push({
-              profitPerHour: result.profitPerHour,
+              profitPerHour: result.marketUnavailableReason ? -Infinity : result.profitPerHour,
               expPerHour: result.expPerHour || 0,
               actionHtml
             });
@@ -5608,8 +5701,8 @@ setTimeout(function(){findActionRunner();extractGameAssets();},3500);
             // Match card visibility using the panel's current mode. The two
             // quoted scenarios below never alter that mode or its settings.
             const current = ProfitCaculation(action, marketJson, true);
-            if (filter.hideNegativeProfit !== false && current.profitPerDay < 0) continue;
-            if (filter.minProfitFilter !== false && current.profitPerDay < (filter.minProfitValue ?? 10) * 1000000) continue;
+            if (!current.marketUnavailableReason && filter.hideNegativeProfit !== false && current.profitPerDay < 0) continue;
+            if (!current.marketUnavailableReason && filter.minProfitFilter !== false && current.profitPerDay < (filter.minProfitValue ?? 10) * 1000000) continue;
           }
           seen.add(action.hrid);
           if (category === 'brewing' && candidates.some(candidate => candidate.brewingActions === actions)) continue;
@@ -5619,6 +5712,7 @@ setTimeout(function(){findActionRunner();extractGameAssets();},3500);
       return candidates;
     }
     function formatNativeItemProfit(itemHrid, orderBookState = null) {
+      orderBookState = orderBookState || knownProfitBooks.get(itemHrid) || null;
       const item = globals.initClientData_itemDetailMap[itemHrid];
       if (!item || item.equipmentDetail || ['/item_categories/equipment', '/item_categories/charm'].includes(item.categoryHrid)) return '';
       const cachedMarketJson = globals.freshnessMarketJson;
@@ -5628,13 +5722,7 @@ setTimeout(function(){findActionRunner();extractGameAssets();},3500);
       if (nativeItemProfitCache.has(cacheKey)) return nativeItemProfitCache.get(cacheKey);
       // Overlay only the currently viewed item, on a private market object.
       // Ingredient valuations and explicit custom prices keep their usual rules.
-      const marketJson = orderBookState ? { market: Object.create(cachedMarketJson.market) } : cachedMarketJson;
-      if (orderBookState) marketJson.market[item.name] = {
-        ...cachedMarketJson.market[item.name],
-        ask: orderBookState.quotes?.ask ?? -1,
-        bid: orderBookState.quotes?.bid ?? -1,
-        src: 'Profit2LiveBook'
-      };
+      const marketJson = createProfitMarketSnapshot(cachedMarketJson, itemHrid, orderBookState);
       clearProfitCalculationCache();
       beginValuationCache(marketJson);
       let html = '';
@@ -5676,9 +5764,7 @@ setTimeout(function(){findActionRunner();extractGameAssets();},3500);
               const alchemyLabel = isAlchemy ? ({ coinify: t('点金', 'Coinify'), decompose: t('分解', 'Decompose'), transmute: t('转化', 'Transmute') })[action.subType] : '';
               const label = isAlchemy ? `${alchemyLabel} · ${result.catalystName || t('无催化剂', 'No catalyst')}`
                 : config ? t('自选', 'Custom') : '';
-              const missingInputQuote = orderBookState && !(orderBookState.quotes?.ask > 0) &&
-                !(globals.profitSettings.customPrices?.[item.name]?.ask > 0) &&
-                result.inputItems?.some(input => input.itemHrid === itemHrid && input.count > 0);
+              const missingInputQuote = result.marketUnavailableReason;
               rows.push({ label, steps, title: result.actionNames, profit: missingInputQuote ? null : result.profitPerDay,
                 unavailable: missingInputQuote,
                 missing: result.scrollSimulationMissing?.length > 0 });
@@ -5695,7 +5781,7 @@ setTimeout(function(){findActionRunner();extractGameAssets();},3500);
             const title = escapeHtml(row.unavailable ? row.title : `${row.title} · ${Math.round(row.profit).toLocaleString()}/${t('天', 'day')}`);
             const stepTitle = escapeHtml(`${row.steps}${t('步', '-step')}`);
             const badge = showStepBadges ? `<span class="mwi-profit2-native-profit-step" role="img" aria-label="${stepTitle}" title="${stepTitle}">${row.steps}</span>` : '';
-            return `<div class="mwi-profit2-native-profit-row${optimal ? ' mwi-profit2-native-profit-best' : ''}" title="${title}">${row.label ? `<span class="mwi-profit2-native-profit-label">${escapeHtml(row.label)}</span>` : ''}<span class="mwi-profit2-native-profit-value">${badge}<span>${row.unavailable ? t('缺少原料买价，无法估算', 'Input ask unavailable') : formatNumber(row.profit)}</span></span></div>`;
+            return `<div class="mwi-profit2-native-profit-row${optimal ? ' mwi-profit2-native-profit-best' : ''}" title="${title}">${row.label ? `<span class="mwi-profit2-native-profit-label">${escapeHtml(row.label)}</span>` : ''}<span class="mwi-profit2-native-profit-value">${badge}<span>${row.unavailable ? escapeHtml(row.unavailable) : formatNumber(row.profit)}</span></span></div>`;
           }).join('')}</div>`;
         }).filter(Boolean);
         if (columns.length) html = `<div class="mwi-profit2-native-profit-heading">${t('日利 · 收益2', 'Profit/day · Profit 2')}</div><div class="mwi-profit2-native-profit-grid">${columns.join('')}</div>${missing.size ? `<div style="margin-top:4px; color:#ffd54f;">${t('部分卷轴数据未就绪，暂按当前状态', 'Some scroll data unavailable; using current state')}</div>` : ''}`;
@@ -5852,7 +5938,9 @@ setTimeout(function(){findActionRunner();extractGameAssets();},3500);
           if (Number.isFinite(bridgeQuotes[side]) && bridgeQuotes[side] > 0) orderBookState.quotes[side] = bridgeQuotes[side];
         }
       }
-      return { ...identity, orderBookState };
+      const resolved = { ...identity, orderBookState };
+      rememberProfitBook(resolved);
+      return resolved;
     }
     function updateMarketItemProfitLayout(host, section) {
       const info = section.parentElement;
@@ -6018,6 +6106,7 @@ setTimeout(function(){findActionRunner();extractGameAssets();},3500);
         if (document.querySelector(MARKET_CURRENT_ITEM_SELECTOR) || [...document.querySelectorAll(NATIVE_ITEM_TOOLTIP_SELECTOR)].some(isNativeItemTooltip)) scheduleNativeItemProfitRefresh();
       };
       globals.subscribe((key, value) => {
+        if (key === 'characterId') clearKnownProfitBooks();
         if (key.startsWith('initCharacterData_') || key.startsWith('initClientData_') ||
             ['profitSettings', 'characterId', 'characterLoadoutMap', 'activeTaskActionHrids', 'characterQuestMap',
               'freshnessMarketJson', 'officialMarketValues', 'isZHInGameSetting'].includes(key) ||
@@ -6558,6 +6647,7 @@ setTimeout(function(){findActionRunner();extractGameAssets();},3500);
     `;
     }
     function formatTooltipContent(data) {
+      if (data.marketUnavailableReason) return formatUnavailableProfitTooltip(data);
       const missingNotice = data.scrollSimulationMissing?.length
         ? `<div style="color:#804600;">${t('卷轴数据未就绪，以下卷轴暂按当前状态计算：', 'Scroll data unavailable; using current state for: ')}${escapeHtml(data.scrollSimulationMissing.join('、'))}</div>` : '';
       if (data?.isMultiStep) {
@@ -9695,6 +9785,7 @@ setTimeout(function(){findActionRunner();extractGameAssets();},3500);
         let obj = JSON.parse(message);
         if (obj) {
           if (obj.type === "init_character_data") {
+            clearKnownProfitBooks();
             const charId = obj.character?.id || obj.characterId;
             const charName = obj.character?.name || obj.characterName || '';
             if (charId) {
@@ -9743,6 +9834,7 @@ setTimeout(function(){findActionRunner();extractGameAssets();},3500);
           } else if (obj.type === "market_item_order_books_updated") {
             globals.hasMarketItemUpdate = true;
             globals.freshnessMarketJson.updateDataFromMarket(obj?.marketItemOrderBooks);
+            rememberProfitBookPayload(obj?.marketItemOrderBooks);
           } else if (obj.type === "loot_log_updated") {
             globals.lootLog = obj.lootLog;
             LostTrackerExpectEstimate();
