@@ -2,7 +2,7 @@
 // @name           MWI Profit Panel II - 收益2（多步冲泡）
 // @name:en        MWI Profit Panel II - Profit 2 (Multi-step Brewing)
 // @namespace      http://tampermonkey.net/mwi-profit-panel-2
-// @version        20261227.0.10.114
+// @version        20261228.0.10.115
 // @description    milkywayidle游戏利润插件，在右面板添加了根据当前市场数据计算出来的收益详情，掉落记录展示了掉落详情
 // @description:en The milkywayidle game profit plugin adds profit details calculated based on current market data to the right panel, and the drop log displays drop details.
 // @author       MengLan、Q7
@@ -767,17 +767,17 @@
     }
     let _cachedGamePageInstance = null;
     let _pageBridgeInjected = false;
-    const PAGE_BRIDGE_VERSION = '8';
+    const PAGE_BRIDGE_VERSION = '9';
     const PAGE_BRIDGE_EVENT = 'mwi-profit2:go-to-action-v3';
     const PAGE_BRIDGE_I18N_EVENT = 'mwi-profit2:get-i18n-v4';
     const PAGE_BRIDGE_ASSETS_EVENT = 'mwi-profit2:get-assets-v5';
     const PAGE_BRIDGE_SOURCE = `(function(){
 var rootEl=document.documentElement;
-if(window.__MWIProfitPanel2_BridgeV3&&window.__MWIProfitPanel2_BridgeV3.version>=8){
-  if(rootEl){rootEl.dataset.mwiProfit2BridgeReady='1';rootEl.dataset.mwiProfit2BridgeVer='8';}
+if(window.__MWIProfitPanel2_BridgeV3&&window.__MWIProfitPanel2_BridgeV3.version>=9){
+  if(rootEl){rootEl.dataset.mwiProfit2BridgeReady='1';rootEl.dataset.mwiProfit2BridgeVer='9';}
   return;
 }
-if(rootEl){rootEl.dataset.mwiProfit2BridgeReady='1';rootEl.dataset.mwiProfit2BridgeVer='8';}
+if(rootEl){rootEl.dataset.mwiProfit2BridgeReady='1';rootEl.dataset.mwiProfit2BridgeVer='9';}
 function isLiveGame(g,market){
   if(!g||typeof g[market?'handleGoToMarketplace':'handleGoToAction']!=='function')return false;
   if(g._isMounted===false)return false;
@@ -1286,7 +1286,19 @@ function exportItemTooltipsToDom(){
       var state=parent.stateNode&&parent.stateNode.state;
       if(state&&Object.prototype.hasOwnProperty.call(state,'marketListingsView')&&
           Object.prototype.hasOwnProperty.call(state,'marketItemOrderBooks')&&typeof state.itemHrid==='string'){
-        selected={itemHrid:state.itemHrid,enhancementLevel:Number(state.enhancementLevel||0)};
+        selected={itemHrid:state.itemHrid,enhancementLevel:Number(state.enhancementLevel||0),orderBookState:{ask:null,bid:null}};
+        var books=state.marketItemOrderBooks;
+        var book=books&&books.itemHrid===selected.itemHrid&&books.orderBooks&&books.orderBooks[selected.enhancementLevel];
+        if(book){
+          var sides=['ask','bid'];
+          for(var sideIndex=0;sideIndex<sides.length;sideIndex++){
+            var side=sides[sideIndex],orders=book[side==='ask'?'asks':'bids'];
+            if(Array.isArray(orders)){
+              if(orders.length===0)selected.orderBookState[side]=false;
+              else if(orders[0]&&Number.isFinite(orders[0].price)&&orders[0].price>0)selected.orderBookState[side]=true;
+            }
+          }
+        }
         break;
       }
     }
@@ -1306,7 +1318,7 @@ function exportItemTooltipsToDom(){
   if(document.documentElement)document.documentElement.dataset.mwiProfit2ItemTooltipsAck='ok';
 }
 window.__MWIProfitPanel2_BridgeV3={
-  version:8,
+  version:9,
   findGame:function(){var r=findActionRunner();return r&&r.game?r.game:null;},
   goToAction:function(h,c){return navigateTo(h,c,false);},
   goToMarketplace:function(h){return navigateTo(h,0,true);},
@@ -5545,6 +5557,7 @@ setTimeout(function(){findActionRunner();extractGameAssets();},3500);
     const NATIVE_ITEM_TOOLTIP_SELECTOR = '[class*="ItemTooltipText_itemTooltipText__"]';
     const ITEM_PROFIT_BLOCK_CLASS = 'mwi-profit2-native-item-profit';
     const MARKET_CURRENT_ITEM_SELECTOR = '[class*="MarketplacePanel_currentItem__"]';
+    const MARKET_PANEL_SELECTOR = '[class*="MarketplacePanel_marketplacePanel__"]';
     const MARKET_INFO_SELECTOR = '[class*="MarketplacePanel_infoContainer__"]';
     const MARKET_ITEM_PROFIT_CLASS = 'mwi-profit2-market-item-profit';
     const marketItemProfitHosts = new Map();
@@ -5602,12 +5615,14 @@ setTimeout(function(){findActionRunner();extractGameAssets();},3500);
       }
       return candidates;
     }
-    function formatNativeItemProfit(itemHrid) {
+    function formatNativeItemProfit(itemHrid, orderBookState = null) {
       const item = globals.initClientData_itemDetailMap[itemHrid];
       if (!item || item.equipmentDetail || ['/item_categories/equipment', '/item_categories/charm'].includes(item.categoryHrid)) return '';
       const marketJson = globals.freshnessMarketJson;
       if (!marketJson?.market || !globals.characterId || !globals.initCharacterData_characterSkills?.length) return '';
-      if (nativeItemProfitCache.has(itemHrid)) return nativeItemProfitCache.get(itemHrid);
+      // Keep live empty/loading books separate from the general valuation cache.
+      const cacheKey = JSON.stringify([itemHrid, orderBookState]);
+      if (nativeItemProfitCache.has(cacheKey)) return nativeItemProfitCache.get(cacheKey);
       clearProfitCalculationCache();
       beginValuationCache(marketJson);
       let html = '';
@@ -5615,7 +5630,7 @@ setTimeout(function(){findActionRunner();extractGameAssets();},3500);
         const candidates = getNativeItemProfitCandidates(itemHrid, marketJson);
         if (!candidates.length) {
           if (nativeItemProfitCache.size >= 80) nativeItemProfitCache.clear();
-          nativeItemProfitCache.set(itemHrid, '');
+          nativeItemProfitCache.set(cacheKey, '');
           return '';
         }
         const groups = [
@@ -5624,6 +5639,14 @@ setTimeout(function(){findActionRunner();extractGameAssets();},3500);
         ];
         const missing = new Set();
         const columns = groups.map(group => {
+          // Snapshot valuation may substitute a vendor/official value for a
+          // missing quote. It cannot stand in for orders in the current book.
+          if (orderBookState && orderBookState[group.sellMode] !== true) {
+            const notice = orderBookState[group.sellMode] === false
+              ? group.sellMode === 'bid' ? t('无买单，无法估算', 'No buy orders; unavailable') : t('无卖单，无法估算', 'No sell orders; unavailable')
+              : t('盘口未就绪，暂不估算', 'Order book pending; unavailable');
+            return `<div class="mwi-profit2-native-profit-column"><div class="mwi-profit2-native-profit-heading">${group.label}</div><div class="mwi-profit2-native-profit-row">${notice}</div></div>`;
+          }
           const priceModes = { buyMode: 'ask', sellMode: group.sellMode };
           const rows = [];
           for (const candidate of candidates) {
@@ -5661,7 +5684,7 @@ setTimeout(function(){findActionRunner();extractGameAssets();},3500);
         endValuationCache();
       }
       if (nativeItemProfitCache.size >= 80) nativeItemProfitCache.clear();
-      nativeItemProfitCache.set(itemHrid, html);
+      nativeItemProfitCache.set(cacheKey, html);
       return html;
     }
     function syncNativeItemTooltipIdentities(tips, marketItems = []) {
@@ -5752,7 +5775,7 @@ setTimeout(function(){findActionRunner();extractGameAssets();},3500);
         const identity = readMarketItemProfitIdentity(host);
         let html = '';
         try {
-          if (identity?.enhancementLevel === 0) html = formatNativeItemProfit(identity.itemHrid);
+          if (identity?.enhancementLevel === 0) html = formatNativeItemProfit(identity.itemHrid, identity.orderBookState || {});
         } catch (err) {
           console.warn('[MWI Profit Panel 2] Market item profit unavailable:', err);
         }
@@ -5779,12 +5802,16 @@ setTimeout(function(){findActionRunner();extractGameAssets();},3500);
       const marketItems = [...document.querySelectorAll(MARKET_CURRENT_ITEM_SELECTOR)];
       if (!tips.length && !marketItems.length && !marketItemProfitHosts.size) return;
       syncNativeItemTooltipIdentities(tips, marketItems);
+      const marketIdentities = marketItems.map(readMarketItemProfitIdentity).filter(Boolean);
       for (const tip of tips) {
         const block = [...tip.children].find(child => child.classList.contains(ITEM_PROFIT_BLOCK_CLASS));
         const identity = readNativeItemTooltipIdentity(tip);
         let html = '';
         try {
-          if (identity?.enhancementLevel === 0) html = formatNativeItemProfit(identity.itemHrid);
+          if (identity?.enhancementLevel === 0) {
+            const currentMarket = marketIdentities.find(current => current.itemHrid === identity.itemHrid && current.enhancementLevel === 0);
+            html = formatNativeItemProfit(identity.itemHrid, currentMarket ? currentMarket.orderBookState || {} : null);
+          }
         } catch (err) {
           console.warn('[MWI Profit Panel 2] Item profit tooltip unavailable:', err);
         }
@@ -5865,7 +5892,7 @@ setTimeout(function(){findActionRunner();extractGameAssets();},3500);
             // Ignore our own inserted section, avoiding an observer/render loop.
             const changed = [...record.addedNodes, ...record.removedNodes];
             if (changed.length && changed.every(node => node.nodeType === 1 && node.classList.contains(ITEM_PROFIT_BLOCK_CLASS))) continue;
-            if (isNativeItemTooltip(target?.closest(NATIVE_ITEM_TOOLTIP_SELECTOR)) || target?.closest(MARKET_INFO_SELECTOR) ||
+            if (isNativeItemTooltip(target?.closest(NATIVE_ITEM_TOOLTIP_SELECTOR)) || target?.closest(MARKET_PANEL_SELECTOR) ||
                 record.type === 'attributes' && target?.querySelector(MARKET_CURRENT_ITEM_SELECTOR) || changed.some(node =>
               node.nodeType === 1 && (isNativeItemTooltip(node) || [...node.querySelectorAll(NATIVE_ITEM_TOOLTIP_SELECTOR)].some(isNativeItemTooltip) ||
                 node.matches(MARKET_CURRENT_ITEM_SELECTOR) || node.querySelector(MARKET_CURRENT_ITEM_SELECTOR)))) {
