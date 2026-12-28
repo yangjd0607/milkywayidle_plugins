@@ -2,7 +2,7 @@
 // @name           MWI Profit Panel II - 收益2（多步冲泡）
 // @name:en        MWI Profit Panel II - Profit 2 (Multi-step Brewing)
 // @namespace      http://tampermonkey.net/mwi-profit-panel-2
-// @version        20261228.0.10.118
+// @version        20261229.0.10.119
 // @description    milkywayidle游戏利润插件，在右面板添加了根据当前市场数据计算出来的收益详情，掉落记录展示了掉落详情
 // @description:en The milkywayidle game profit plugin adds profit details calculated based on current market data to the right panel, and the drop log displays drop details.
 // @author       MengLan、Q7
@@ -183,7 +183,7 @@
     // supersedes an old market visit; an unchanged DOM repaint is not new data.
     const knownProfitBooks = new Map();
     const profitMarketViews = new Map();
-    function rememberProfitBook(identity) {
+    function rememberProfitBook(identity, refreshNative = true) {
       if (!globals.characterId || identity?.enhancementLevel !== 0 || !identity.itemHrid || !identity.orderBookState) return;
       const source = identity.orderBookState;
       const book = { ask: source.ask ?? null, bid: source.bid ?? null, quotes: {} };
@@ -195,7 +195,7 @@
       knownProfitBooks.set(identity.itemHrid, book);
       nativeItemProfitCache.clear();
       debounceRefreshProfitPanel();
-      scheduleNativeItemProfitRefresh();
+      if (refreshNative) scheduleNativeItemProfitRefresh();
     }
     function rememberApiProfitBook(itemHrid, ask, bid, partial = false) {
       const previous = knownProfitBooks.get(itemHrid);
@@ -227,7 +227,8 @@
       const signature = JSON.stringify(identity.orderBookState);
       if (signature === view.signature) return;
       view.signature = signature;
-      rememberProfitBook(identity);
+      // This snapshot is already being rendered in the current refresh pass.
+      rememberProfitBook(identity, false);
     }
     function rememberProfitBookPayload(payload) {
       if (!payload?.itemHrid || !payload.orderBooks?.[0]) return;
@@ -5999,15 +6000,14 @@ setTimeout(function(){findActionRunner();extractGameAssets();},3500);
       section.remove();
       marketItemProfitHosts.delete(host);
     }
-    function refreshMarketItemProfits(marketItems) {
-      const currentHosts = new Set(marketItems);
+    function refreshMarketItemProfits(marketIdentities) {
+      const currentHosts = new Set(marketIdentities.keys());
       for (const [host, section] of marketItemProfitHosts) {
         if (!currentHosts.has(host) || !host.isConnected || section.parentElement !== host.parentElement) removeMarketItemProfit(host, section);
       }
-      for (const host of marketItems) {
+      for (const [host, identity] of marketIdentities) {
         const info = host.parentElement;
         if (!info?.matches(MARKET_INFO_SELECTOR)) continue;
-        const identity = readMarketItemProfitIdentity(host);
         let html = '';
         try {
           if (identity?.enhancementLevel === 0) html = formatNativeItemProfit(identity.itemHrid, identity.orderBookState || {});
@@ -6031,8 +6031,16 @@ setTimeout(function(){findActionRunner();extractGameAssets();},3500);
         updateMarketItemProfitLayout(host, section);
       }
     }
+    let profitMarketDialogWasOpen = false;
+    function isBlockingProfitMarketDialogOpen() {
+      return [...document.querySelectorAll(MARKET_PANEL_SELECTOR)].some(market =>
+        market.closest('[class*="Modal_modalContainer__"], [role="dialog"]') && isProfitMarketVisible(market));
+    }
     function refreshNativeItemProfitTooltips() {
       nativeItemProfitRefresh = null;
+      const marketDialogOpen = isBlockingProfitMarketDialogOpen();
+      if (profitMarketDialogWasOpen && !marketDialogOpen) debounceRefreshProfitPanel();
+      profitMarketDialogWasOpen = marketDialogOpen;
       const tips = [...document.querySelectorAll(NATIVE_ITEM_TOOLTIP_SELECTOR)].filter(isNativeItemTooltip);
       const marketItems = [...document.querySelectorAll(MARKET_CURRENT_ITEM_SELECTOR)];
       for (const [host, view] of profitMarketViews) {
@@ -6041,14 +6049,14 @@ setTimeout(function(){findActionRunner();extractGameAssets();},3500);
       }
       if (!tips.length && !marketItems.length && !marketItemProfitHosts.size) return;
       syncNativeItemTooltipIdentities(tips, marketItems);
-      const marketIdentities = marketItems.map(readMarketItemProfitIdentity).filter(Boolean);
+      const marketIdentities = new Map(marketItems.map(host => [host, readMarketItemProfitIdentity(host)]));
       for (const tip of tips) {
         const block = [...tip.children].find(child => child.classList.contains(ITEM_PROFIT_BLOCK_CLASS));
         const identity = readNativeItemTooltipIdentity(tip);
         let html = '';
         try {
           if (identity?.enhancementLevel === 0) {
-            const currentMarket = marketIdentities.find(current => current.itemHrid === identity.itemHrid && current.enhancementLevel === 0);
+            const currentMarket = [...marketIdentities.values()].find(current => current?.itemHrid === identity.itemHrid && current.enhancementLevel === 0);
             html = formatNativeItemProfit(identity.itemHrid, currentMarket ? currentMarket.orderBookState || {} : null);
           }
         } catch (err) {
@@ -6065,10 +6073,15 @@ setTimeout(function(){findActionRunner();extractGameAssets();},3500);
           tip.appendChild(section);
         }
       }
-      refreshMarketItemProfits(marketItems);
+      refreshMarketItemProfits(marketIdentities);
     }
     function scheduleNativeItemProfitRefresh() {
-      if (nativeItemProfitRefresh === null) nativeItemProfitRefresh = requestAnimationFrame(refreshNativeItemProfitTooltips);
+      if (nativeItemProfitRefresh !== null) return;
+      // Let the native market paint first. Coalesce updates without a long
+      // artificial delay or a request for another order book.
+      nativeItemProfitRefresh = requestAnimationFrame(() => {
+        nativeItemProfitRefresh = setTimeout(refreshNativeItemProfitTooltips, 0);
+      });
     }
     function setupNativeItemProfitTooltips() {
       const start = () => {
@@ -6128,13 +6141,23 @@ setTimeout(function(){findActionRunner();extractGameAssets();},3500);
           for (const record of records) {
             const target = record.target.nodeType === 1 ? record.target : record.target.parentElement;
             if (target?.closest(`.${ITEM_PROFIT_BLOCK_CLASS}`)) continue;
-            if (record.type === 'attributes' && ['style', 'hidden', 'aria-hidden'].includes(record.attributeName) &&
-                !target?.matches(MARKET_CURRENT_ITEM_SELECTOR) && !target?.querySelector(MARKET_CURRENT_ITEM_SELECTOR)) continue;
+            if (record.type === 'attributes') {
+              // Order-book color, hover, queue-marker and button-style updates
+              // are cosmetic. Only item identity or view visibility matters.
+              const identityChange = ['href', 'xlink:href'].includes(record.attributeName) && target?.closest(MARKET_CURRENT_ITEM_SELECTOR);
+              const visibilityChange = target?.matches(MARKET_CURRENT_ITEM_SELECTOR) || target?.querySelector(MARKET_CURRENT_ITEM_SELECTOR);
+              if (identityChange || visibilityChange) {
+                scheduleNativeItemProfitRefresh();
+                return;
+              }
+              continue;
+            }
             // Ignore our own inserted section, avoiding an observer/render loop.
             const changed = [...record.addedNodes, ...record.removedNodes];
             if (changed.length && changed.every(node => node.nodeType === 1 && node.classList.contains(ITEM_PROFIT_BLOCK_CLASS))) continue;
-            if (isNativeItemTooltip(target?.closest(NATIVE_ITEM_TOOLTIP_SELECTOR)) || target?.closest(MARKET_PANEL_SELECTOR) ||
-                record.type === 'attributes' && target?.querySelector(MARKET_CURRENT_ITEM_SELECTOR) || changed.some(node =>
+            const marketTableChange = target?.closest(MARKET_PANEL_SELECTOR) &&
+              (target.closest('table') || changed.some(node => node.nodeType === 1 && (node.matches('table') || node.querySelector('table'))));
+            if (isNativeItemTooltip(target?.closest(NATIVE_ITEM_TOOLTIP_SELECTOR)) || target?.closest(MARKET_CURRENT_ITEM_SELECTOR) || marketTableChange || changed.some(node =>
               node.nodeType === 1 && (isNativeItemTooltip(node) || [...node.querySelectorAll(NATIVE_ITEM_TOOLTIP_SELECTOR)].some(isNativeItemTooltip) ||
                 node.matches(MARKET_CURRENT_ITEM_SELECTOR) || node.querySelector(MARKET_CURRENT_ITEM_SELECTOR)))) {
               scheduleNativeItemProfitRefresh();
@@ -6151,10 +6174,17 @@ setTimeout(function(){findActionRunner();extractGameAssets();},3500);
         nativeItemProfitCache.clear();
         if (document.querySelector(MARKET_CURRENT_ITEM_SELECTOR) || [...document.querySelectorAll(NATIVE_ITEM_TOOLTIP_SELECTOR)].some(isNativeItemTooltip)) scheduleNativeItemProfitRefresh();
       };
+      const skillLevels = skills => (skills || []).map(skill => `${skill.skillHrid}:${skill.level}`).sort().join('|');
+      let lastSkillLevels = skillLevels(globals.initCharacterData_characterSkills);
       globals.subscribe((key, value) => {
         if (key === 'characterId') clearKnownProfitBooks();
+        if (key === 'initCharacterData_characterSkills') {
+          const nextLevels = skillLevels(value);
+          if (nextLevels === lastSkillLevels) return;
+          lastSkillLevels = nextLevels;
+        }
         if (key.startsWith('initCharacterData_') || key.startsWith('initClientData_') ||
-            ['profitSettings', 'characterId', 'characterLoadoutMap', 'activeTaskActionHrids', 'characterQuestMap',
+            ['profitSettings', 'characterId', 'characterLoadoutMap', 'activeTaskActionHrids',
               'freshnessMarketJson', 'officialMarketValues', 'isZHInGameSetting'].includes(key) ||
             key === 'hasMarketItemUpdate' && value) invalidate();
       });
@@ -9347,6 +9377,7 @@ setTimeout(function(){findActionRunner();extractGameAssets();},3500);
     }
     function isProfitPanelVisible(panel) {
       const wrapper = panel.closest('.mwi-profit2-panel') || panel;
+      if (wrapper.closest('[aria-hidden="true"]') || isBlockingProfitMarketDialogOpen()) return false;
       if (wrapper.classList.contains('TabPanel_hidden__26UM3') || wrapper.style.display === 'none' || wrapper.hasAttribute('hidden') || panel.classList.contains('TabPanel_hidden__26UM3') || panel.style.display === 'none' || panel.hasAttribute('hidden')) {
         return false;
       }
@@ -9364,6 +9395,12 @@ setTimeout(function(){findActionRunner();extractGameAssets();},3500);
     }
     function refreshProfitPanel(force = false) {
       if (!globals.freshnessMarketJson?.market) return;
+      const inventoryPanels = document.querySelectorAll('.Inventory_inventory__17CH2.mwi-profit2-content');
+      if (inventoryPanels.length === 0) return;
+      if (isBlockingProfitMarketDialogOpen()) {
+        inventoryPanels.forEach(panel => { panel.dataset.dirty = 'true'; });
+        return;
+      }
       if (!isSpritesSynced()) {
         if (syncGameAssets()) {
           force = true;
@@ -9375,8 +9412,6 @@ setTimeout(function(){findActionRunner();extractGameAssets();},3500);
           force = true;
         }
       }
-      const inventoryPanels = document.querySelectorAll('.Inventory_inventory__17CH2.mwi-profit2-content');
-      if (inventoryPanels.length === 0) return;
       const hasMarketUpdate = globals.hasMarketItemUpdate;
       let renderedHtml = null; // 同一轮刷新若存在多个可见面板，共享一次 GenerateDom 计算结果
       let consumedMarketUpdate = false;
@@ -10018,7 +10053,7 @@ setTimeout(function(){findActionRunner();extractGameAssets();},3500);
           }
         }
       }
-      globals.activeTaskActionHrids = activeTaskHrids;
+      if (changed) globals.activeTaskActionHrids = activeTaskHrids;
       return changed;
     }
     const rebuildProcessingMap = () => {
