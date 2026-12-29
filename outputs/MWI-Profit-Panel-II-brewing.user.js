@@ -2,7 +2,7 @@
 // @name           MWI Profit Panel II - 收益2（多步冲泡）
 // @name:en        MWI Profit Panel II - Profit 2 (Multi-step Brewing)
 // @namespace      http://tampermonkey.net/mwi-profit-panel-2
-// @version        20261229.0.10.119
+// @version        20261229.0.10.120
 // @description    milkywayidle游戏利润插件，在右面板添加了根据当前市场数据计算出来的收益详情，掉落记录展示了掉落详情
 // @description:en The milkywayidle game profit plugin adds profit details calculated based on current market data to the right panel, and the drop log displays drop details.
 // @author       MengLan、Q7
@@ -5870,13 +5870,53 @@ setTimeout(function(){findActionRunner();extractGameAssets();},3500);
       if (levelText && !/^\+\d+$/.test(levelText)) return null;
       return { itemHrid: matches[0], enhancementLevel: levelText ? Number(levelText.slice(1)) : 0 };
     }
-    function readProfitBookPrice(cell) {
-      const nodes = cell ? [cell, ...cell.querySelectorAll('[title], [aria-label]')] : [];
-      const values = nodes.flatMap(node => [node.getAttribute('title'), node.getAttribute('aria-label')]);
-      values.unshift(cell?.textContent);
+    function formatProfitBookPrice(price) {
+      if (price < 1e5) return { label: String(Math.floor(price)), quantum: 1 };
+      const [unit, suffix] = price < 1e7 ? [1e3, 'K'] : price < 1e10 ? [1e6, 'M'] : price < 1e13 ? [1e9, 'B'] : [1e12, 'T'];
+      const scaled = price / unit;
+      const quantum = unit / 10 ** (scaled < 100 ? 2 : scaled < 1000 ? 1 : 0);
+      return { label: `${Math.floor(price / quantum) * quantum / unit}${suffix}`, quantum };
+    }
+    function profitBookShortPriceRange(label) {
+      const clean = String(label || '').replace(/[,\s\u00a0\u202f]/g, '').toUpperCase();
+      const short = clean.match(/^(\d+(?:\.\d+)?)([KMBT])$/);
+      if (!short) return null;
+      const exponent = { K: 3, M: 6, B: 9, T: 12 }[short[2]];
+      const low = Number(`${short[1]}e${exponent}`);
+      if (!Number.isSafeInteger(low) || low < 2 || low > 1e12) return null;
+      const format = formatProfitBookPrice(low);
+      // Match the native truncation precision, including suppressed trailing
+      // zeroes: 150K means [150000,150100), not [150000,151000).
+      if (format.label !== clean) return null;
+      return { low, upper: low + format.quantum, label: clean };
+    }
+    function resolveProfitBookShortPrice(label, enhancementLevel) {
+      // Daily-profit models cover ordinary items only. Never infer their
+      // prices using an unknown or enhanced item's tick schedule.
+      if (enhancementLevel !== 0) return null;
+      const range = profitBookShortPriceRange(label);
+      if (!range) return null;
+      const gap = PRICES.binGap(range.low, false);
+      const first = Math.ceil(range.low / gap) * gap;
+      const nextGap = PRICES.binGap(first + 1, false);
+      const next = Math.ceil((first + 1) / nextGap) * nextGap;
+      if (first < range.low || first >= range.upper || first > 1e12 || next < range.upper ||
+          formatProfitBookPrice(first).label !== range.label) return null;
+      return first;
+    }
+    function readProfitBookPrice(cell, enhancementLevel) {
+      const nodes = cell ? [cell, ...cell.querySelectorAll('[title], [aria-label], [data-price]')] : [];
+      const values = nodes.flatMap(node => [node.getAttribute('title'), node.getAttribute('aria-label'), node.getAttribute('data-price')]);
+      const price = cell?.querySelector('[class*="MarketplacePanel_price__"]') || cell;
+      const labels = [price?.textContent, cell?.textContent];
+      values.push(...labels);
       for (const value of values) {
         const clean = String(value || '').replace(/[,\s\u00a0\u202f]/g, '');
-        if (/^\d+(?:\.\d+)?$/.test(clean) && Number(clean) > 0) return Number(clean);
+        if (/^\d+$/.test(clean) && Number.isSafeInteger(Number(clean)) && Number(clean) > 0) return Number(clean);
+      }
+      for (const label of labels) {
+        const recovered = resolveProfitBookShortPrice(label, enhancementLevel);
+        if (recovered !== null) return recovered;
       }
       return null;
     }
@@ -5884,13 +5924,10 @@ setTimeout(function(){findActionRunner();extractGameAssets();},3500);
       if (!(Number.isFinite(price) && price > 0) || !label) return false;
       const clean = label.replace(/[,\s\u00a0\u202f]/g, '');
       if (/^\d+(?:\.\d+)?$/.test(clean)) return Number(clean) === price;
-      const short = clean.match(/^(\d+(?:\.(\d+))?)([kmbt])$/i);
-      if (!short) return false;
-      const scale = { k: 1e3, m: 1e6, b: 1e9, t: 1e12 }[short[3].toLowerCase()];
-      const low = Number(short[1]) * scale;
-      return price >= low && price < low + scale / 10 ** (short[2]?.length || 0);
+      const range = profitBookShortPriceRange(clean);
+      return !!range && price >= range.low && price < range.upper && formatProfitBookPrice(price).label === range.label;
     }
-    function readRenderedMarketBookState(host) {
+    function readRenderedMarketBookState(host, enhancementLevel) {
       const panel = host.closest('[class*="MarketplacePanel_marketListings__"]') || host.closest(MARKET_PANEL_SELECTOR);
       // undefined means this side has no rendered ladder. null means a ladder
       // exists but its rows are not confirmed; neither one means an empty book.
@@ -5928,7 +5965,7 @@ setTimeout(function(){findActionRunner();extractGameAssets();},3500);
         const firstBodyRow = bodyRows.find(row => !specialRow(row) && text(row));
         const firstOrder = orderRows[0] === firstBodyRow ? orderRows[0] : null;
         const priceCell = firstOrder?.cells[priceColumn];
-        const quote = readProfitBookPrice(priceCell);
+        const quote = readProfitBookPrice(priceCell, enhancementLevel);
         const label = text(priceCell);
         // Conflicting duplicate ladders are unknown, never an invented quote.
         const duplicate = state[side] !== undefined;
@@ -5968,7 +6005,7 @@ setTimeout(function(){findActionRunner();extractGameAssets();},3500);
       const orderBookState = { ask: null, bid: null, ...(sameBridgeItem ? bridgeIdentity.orderBookState : {}) };
       const bridgeQuotes = sameBridgeItem ? bridgeIdentity.orderBookQuotes || {} : {};
       orderBookState.quotes = { ask: null, bid: null };
-      const rendered = readRenderedMarketBookState(host);
+      const rendered = readRenderedMarketBookState(host, identity.enhancementLevel);
       for (const side of ['ask', 'bid']) {
         // A rendered header plus empty body is a loaded empty side, even when
         // an old snapshot or inaccessible React state disagrees or is missing.
