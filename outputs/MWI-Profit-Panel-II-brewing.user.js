@@ -2,7 +2,7 @@
 // @name           MWI Profit Panel II - 收益2（多步冲泡）
 // @name:en        MWI Profit Panel II - Profit 2 (Multi-step Brewing)
 // @namespace      http://tampermonkey.net/mwi-profit-panel-2
-// @version        20261229.0.10.121
+// @version        20261230.0.10.122
 // @description    milkywayidle游戏利润插件，在右面板添加了根据当前市场数据计算出来的收益详情，掉落记录展示了掉落详情
 // @description:en The milkywayidle game profit plugin adds profit details calculated based on current market data to the right panel, and the drop log displays drop details.
 // @author       MengLan、Q7
@@ -9073,8 +9073,61 @@ setTimeout(function(){findActionRunner();extractGameAssets();},3500);
       });
     }
 
-    let initialized = false;
-    let waitForPanelsTimer = null;
+    let profit2RuntimeInitialized = false;
+    let profitPanelMountTimer = null;
+    const PROFIT2_CHARACTER_TABS_SELECTOR = '[class*="CharacterManagement_tabsComponentContainer__"]';
+    const PROFIT2_TABS_COMPONENT_SELECTOR = '[class*="TabsComponent_tabsComponent__"]';
+    function initializeProfit2Runtime() {
+      if (profit2RuntimeInitialized) return;
+      ensurePageBridge();
+      createTooltip();
+      setupClickActions();
+      initSettingsPanel();
+      initDonatePanel();
+      setInterval(() => refreshProfitPanel(), 1000);
+      profit2RuntimeInitialized = true;
+    }
+    function getProfit2TabParts(container) {
+      // The tab bar and panel list are siblings owned by one TabsComponent.
+      // Never pair a character tab bar with a nested equipment/skill tab list.
+      const owned = selector => [...container.querySelectorAll(selector)]
+        .find(node => node.closest(PROFIT2_TABS_COMPONENT_SELECTOR) === container);
+      return {
+        tabs: owned('.MuiTabs-flexContainer'),
+        panels: owned('[class*="TabsComponent_tabPanelsContainer__"]')
+      };
+    }
+    function scheduleProfitPanelMount() {
+      if (profitPanelMountTimer !== null || !document.body) return;
+      profitPanelMountTimer = setTimeout(() => {
+        profitPanelMountTimer = null;
+        mountProfit2Panels();
+      }, 0);
+    }
+    function setupProfit2PanelMounting() {
+      const start = () => {
+        initializeProfit2Runtime();
+        const structure = `${PROFIT2_CHARACTER_TABS_SELECTOR}, ${PROFIT2_TABS_COMPONENT_SELECTOR}, .MuiTabs-flexContainer, [class*="TabsComponent_tabPanelsContainer__"], .MuiTab-root:not(.mwi-profit2-tab)`;
+        const containsStructure = node => node.nodeType === 1 && (node.matches(structure) || node.querySelector(structure));
+        const observer = new MutationObserver(records => {
+          for (const record of records) {
+            if ([...record.removedNodes].some(node => node.nodeType === 1 &&
+                (node.matches('.mwi-profit2-tab, .mwi-profit2-panel') || containsStructure(node))) ||
+                [...record.addedNodes].some(containsStructure)) {
+              scheduleProfitPanelMount();
+              return;
+            }
+          }
+        });
+        observer.observe(document.body, { childList: true, subtree: true });
+        scheduleProfitPanelMount();
+      };
+      if (document.body) start();
+      else document.addEventListener('DOMContentLoaded', start, { once: true });
+      globals.subscribe(key => {
+        if (key === 'freshnessMarketJson' || key === 'characterId') scheduleProfitPanelMount();
+      });
+    }
 
     // 获取当前交易模式的标识
     function getCurrentTradingMode() {
@@ -9136,27 +9189,23 @@ setTimeout(function(){findActionRunner();extractGameAssets();},3500);
         </label>
     `).join('');
     }
-    async function waitForPannels() {
-      if (waitForPanelsTimer) {
-        clearTimeout(waitForPanelsTimer);
-        waitForPanelsTimer = null;
-      }
-      if (!globals.freshnessMarketJson?.market) {
-        waitForPanelsTimer = setTimeout(waitForPannels, 1000);
-        return;
-      }
-      const rightPanelContainers = document.querySelectorAll("div.CharacterManagement_tabsComponentContainer__3oI5G");
-      const leftPanelContainers = document.querySelectorAll("div.GamePage_middlePanel__ubts7 .MuiTabs-root");
-      const targetNodes = [...rightPanelContainers, ...leftPanelContainers];
+    function mountProfit2Panels() {
+      const targetNodes = [...document.querySelectorAll(PROFIT2_CHARACTER_TABS_SELECTOR)]
+        .map(wrapper => wrapper.querySelector(PROFIT2_TABS_COMPONENT_SELECTOR)).filter(Boolean);
       preferOriginalLootStats();
-      let injectedAny = false;
       targetNodes.forEach(container => {
-        if (container.querySelector('.mwi-profit2-tab')) return;
-
-        // 添加标签按钮和面板容器
-        const tabsContainer = container.querySelector('div.MuiTabs-flexContainer');
-        const tabPanelsContainer = container.querySelector('div.TabsComponent_tabPanelsContainer__26mzo') || container.querySelector('div.MuiTabPanel-root');
+        const { tabs: tabsContainer, panels: tabPanelsContainer } = getProfit2TabParts(container);
         if (!tabsContainer || !tabPanelsContainer) return;
+        const oldTab = [...tabsContainer.children].find(node => node.classList.contains('mwi-profit2-tab'));
+        const oldPanel = [...tabPanelsContainer.children].find(node => node.classList.contains('mwi-profit2-panel'));
+        if (oldTab && oldPanel) return;
+        // React may replace only one sibling. Repair the pair, not just a tab.
+        if (oldTab || oldPanel) {
+          cancelProfit2CardClick();
+          releaseProfit2PanelDisplayLocks();
+          oldTab?.remove();
+          oldPanel?.remove();
+        }
         const newTabButton = document.createElement('button');
         newTabButton.className = 'MuiButtonBase-root MuiTab-root MuiTab-textColorPrimary css-1q2h7u5 mwi-profit2-tab';
         // 修改点：使用 t 函数转换“收益”
@@ -9199,25 +9248,8 @@ setTimeout(function(){findActionRunner();extractGameAssets();},3500);
             </div>
         `;
         tabPanelsContainer.appendChild(newPanel);
-        container.dataset.mwiProfit2Processed = "true";
-        injectedAny = true;
         setupTabSwitching(newTabButton, newPanel, tabPanelsContainer, container);
-        if (!initialized) {
-          ensurePageBridge();
-          syncGameAssets();
-          syncGameTranslations();
-          createTooltip();
-          setupClickActions();
-          initSettingsPanel();
-          initDonatePanel();
-          setInterval(() => refreshProfitPanel(), 1000);
-          initialized = true;
-        }
       });
-
-      // 面板已存在时降频至 3000ms 做 React 重绘兜底检测，未发现容器时 1000ms 重试
-      const nextInterval = targetNodes.length > 0 && !injectedAny ? 3000 : 1000;
-      waitForPanelsTimer = setTimeout(waitForPannels, nextInterval);
     }
     const profit2PanelDisplayLocks = new Map();
     function releaseProfit2PanelDisplayLocks() {
@@ -9264,7 +9296,7 @@ setTimeout(function(){findActionRunner();extractGameAssets();},3500);
       });
 
       // 2. 监听容器内的所有非收益 Tab 点击（包含原生 Tab 与第三方插件 Tab）
-      const tabsContainer = container.querySelector('div.MuiTabs-flexContainer') || container;
+      const tabsContainer = getProfit2TabParts(container).tabs;
       if (tabsContainer && tabsContainer.dataset.mwiProfit2TabListener !== "true") {
         tabsContainer.dataset.mwiProfit2TabListener = "true";
         tabsContainer.addEventListener('click', e => {
@@ -9277,7 +9309,9 @@ setTimeout(function(){findActionRunner();extractGameAssets();},3500);
             const nativeTabs = Array.from(tabsContainer.children).filter(el => !el.classList.contains('mwi-profit2-tab') && !el.classList.contains('income-tab') && !el.id?.includes('mwi-credit') && !el.dataset?.mwiCreditTab);
             const activeIndex = nativeTabs.indexOf(clickedTab);
             if (activeIndex !== -1) {
-              const nativePanels = Array.from(tabPanelsContainer.children).filter(el => !el.classList.contains('mwi-profit2-panel') && !el.classList.contains('income-panel') && !el.id?.includes('mwi-credit') && !el.dataset?.mwiCreditTab);
+              const currentPanelsContainer = getProfit2TabParts(container).panels;
+              if (!currentPanelsContainer) return;
+              const nativePanels = Array.from(currentPanelsContainer.children).filter(el => !el.classList.contains('mwi-profit2-panel') && !el.classList.contains('income-panel') && !el.id?.includes('mwi-credit') && !el.dataset?.mwiCreditTab);
               if (nativePanels[activeIndex]) {
                 nativePanels[activeIndex].classList.remove('TabPanel_hidden__26UM3');
                 nativePanels[activeIndex].style.display = '';
@@ -10020,7 +10054,7 @@ setTimeout(function(){findActionRunner();extractGameAssets();},3500);
             if (obj.characterQuests) {
               updateQuestsFromPayload(obj.characterQuests);
             }
-            waitForPannels();
+            scheduleProfitPanelMount();
           } else if (obj.type === "init_client_data") {
             globals.initClientData_actionDetailMap = obj.actionDetailMap;
             globals.initClientData_itemDetailMap = obj.itemDetailMap;
@@ -10250,6 +10284,7 @@ setTimeout(function(){findActionRunner();extractGameAssets();},3500);
     setupNativeItemProfitTooltips();
     hookWS();
     preFetchData();
+    setupProfit2PanelMounting();
     GM_addStyle(GM_getResourceText("bootstrapCSS"));
     addEventListener("officialMarketDataCache", () => debounceRefreshProfitPanel());
     addEventListener("officialMarketValuesCache", () => debounceRefreshProfitPanel());
