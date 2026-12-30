@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MWI 战利品待售队列 - 智能出售
 // @namespace    https://github.com/yangjd0607/milkywayidle_plugins/battle-loot-sale
-// @version      20261228.0.10.29
+// @version      20261230.0.10.30
 // @author       NoTimeee
 // @description  战利品智能出售、批量开箱和仓库出售，内置市场买卖价格提示及档位配色，自动识别有效成交区间。
 // @license      MIT
@@ -65,7 +65,7 @@
   "use strict";
 
   if (launcherId) document.getElementById(launcherId)?.setAttribute("data-started", "true");
-  const VERSION = "20261228.0.10.29";
+  const VERSION = "20261230.0.10.30";
   const INSTANCE_ATTRIBUTE = "data-mwi-battle-loot-smart-sale";
   if (document.documentElement.hasAttribute(INSTANCE_ATTRIBUTE)) return;
   document.documentElement.setAttribute(INSTANCE_ATTRIBUTE, VERSION);
@@ -3179,6 +3179,189 @@
     }
   }
 
+  function installHouseInventoryTab() {
+    const TAB_KEY = "mwi-sale-house";
+    const NAV_ATTRIBUTE = "data-mwi-sale-house-nav";
+    const TAB_ATTRIBUTE = "data-mwi-sale-house-tab";
+    const CHARACTER_SELECTOR = '[class*="CharacterManagement_characterManagement__"]';
+    const MAIN_SELECTOR = '[class*="MainPanel_mainPanel__"]';
+    const NAV_SELECTOR = '[class*="NavigationBar_navigationLink__"]';
+    const structure = `${CHARACTER_SELECTOR}, ${MAIN_SELECTOR}, ${NAV_SELECTOR}, .MuiTabs-flexContainer, .MuiTab-root`;
+    const patchedLayouts = new WeakSet();
+    const refreshedInstances = new WeakSet();
+    let source = null;
+    let houseTemplate = null;
+    let core = null;
+    let liveInstances = [];
+    let houseInputs = [];
+    let scheduled = false;
+    let startupRetries = 0;
+    let warned = false;
+
+    function report(error) {
+      if (!warned) console.warn("[MWI Loot House] Keeping native navigation:", error);
+      warned = true;
+    }
+
+    function instanceAt(node, accepts) {
+      for (let fiber = findReactFiber(node), depth = 0; fiber && depth < 70; fiber = fiber.return, depth++) {
+        if (accepts(fiber.stateNode)) return fiber.stateNode;
+      }
+      return null;
+    }
+
+    function hasKey(node, key) {
+      for (let fiber = findReactFiber(node), depth = 0; fiber && depth < 16; fiber = fiber.return, depth++) {
+        if (fiber.key === key) return true;
+      }
+      return false;
+    }
+
+    function findHouseElement(tree) {
+      const queue = [tree];
+      for (let index = 0; index < queue.length && index < 250; index++) {
+        const element = queue[index];
+        if (Array.isArray(element)) { queue.push(...element); continue; }
+        if (!element?.props) continue;
+        if (typeof element.props.buyHouseRoomHandler === "function" &&
+            element.props.characterHouseRoomDict && !element.props.navTarget) return element;
+        queue.push(element.props.children);
+      }
+      return null;
+    }
+
+    function currentHouseElement(selected) {
+      if (!selected) return { ...houseTemplate, type: "div", key: TAB_KEY, ref: null, props: {} };
+      const props = {};
+      // These are the native HousePanel's own props and handlers. Refresh their
+      // live values without copying game state or implementing construction.
+      for (const key of Object.keys(houseTemplate.props)) {
+        props[key] = Object.prototype.hasOwnProperty.call(core.state, key) ? core.state[key] : source.props[key];
+      }
+      return { ...houseTemplate, key: TAB_KEY, props };
+    }
+
+    function patchLayout(instance) {
+      const prototype = Object.getPrototypeOf(instance);
+      if (patchedLayouts.has(prototype)) return false;
+      const original = prototype.renderTabbedLayout;
+      if (typeof original !== "function") return false;
+      prototype.renderTabbedLayout = function (...args) {
+        const layout = original.apply(this, args);
+        try {
+          const tabs = layout?.props?.children;
+          const data = tabs?.props?.tabsData;
+          const children = tabs?.props?.children;
+          if (!houseTemplate || !core?.state?.character || !source ||
+              !Array.isArray(data) || !Array.isArray(children) || children.length !== data.length ||
+              data.some(tab => tab.key === "house" || tab.key === TAB_KEY)) return layout;
+          const label = typeof this.props.t === "function" ? this.props.t("housePanel.house") : "房屋";
+          const house = currentHouseElement(this.state.tabKey === TAB_KEY);
+          const nextTabs = { ...tabs, props: { ...tabs.props,
+            tabsData: [...data, { key: TAB_KEY, label }], children: [...children, house] } };
+          return { ...layout, props: { ...layout.props, children: nextTabs } };
+        } catch (error) { report(error); return layout; }
+      };
+      patchedLayouts.add(prototype);
+      return true;
+    }
+
+    function watchHouseUpdates(nextCore) {
+      if (core === nextCore) return;
+      core = nextCore;
+      houseInputs = [core.state.character, core.state.characterHouseRoomDict, core.state.houseActionTypeBuffsDict];
+      const original = core.componentDidUpdate;
+      core.componentDidUpdate = function (...args) {
+        const result = original?.apply(this, args);
+        try {
+          if (this !== core) return result;
+          const inputs = [this.state.character, this.state.characterHouseRoomDict, this.state.houseActionTypeBuffsDict];
+          if (inputs.some((value, index) => value !== houseInputs[index])) {
+            houseInputs = inputs;
+            // House data is no longer a CharacterManagement prop in the new
+            // client. Refresh only selected house tabs after a native update.
+            for (const instance of liveInstances) {
+              if (instance.state.tabKey === TAB_KEY) instance.forceUpdate();
+            }
+            refresh();
+          }
+        } catch (error) { report(error); }
+        return result;
+      };
+    }
+
+    function sync() {
+      scheduled = false;
+      try {
+        const nextCore = findTradeCore();
+        const nextSource = instanceAt(document.querySelector(MAIN_SELECTOR), candidate =>
+          typeof candidate?.renderSkillPanels === "function" && typeof candidate.renderMarketplace === "function" &&
+          candidate.props?.characterManagementComponent);
+        if (!nextCore || !nextSource) {
+          document.querySelectorAll(`[${NAV_ATTRIBUTE}]`).forEach(node => node.removeAttribute(NAV_ATTRIBUTE));
+          if (startupRetries++ < 5) setTimeout(refresh, 1000);
+          return;
+        }
+        if (source !== nextSource) {
+          source = nextSource;
+          // Call the verified, pure native renderer with a separate view-only
+          // receiver to obtain its HousePanel element. Nothing is mounted here,
+          // and neither the real navigation props nor state are changed.
+          const view = Object.create(source);
+          Object.defineProperty(view, "props", { value: { ...source.props, navTarget: "house" } });
+          houseTemplate = findHouseElement(source.render.call(view));
+        }
+        if (!houseTemplate) return;
+        watchHouseUpdates(nextCore);
+        liveInstances = [...new Set([...document.querySelectorAll(CHARACTER_SELECTOR)].map(node =>
+          instanceAt(node, candidate => typeof candidate?.renderTabbedLayout === "function" &&
+            typeof candidate.renderTab === "function" && typeof candidate.handleTabChanged === "function" &&
+            candidate.props?.characterItemByLocationMap)).filter(Boolean))];
+        for (const instance of liveInstances) {
+          patchLayout(instance);
+          if (!refreshedInstances.has(instance)) {
+            refreshedInstances.add(instance);
+            instance.forceUpdate();
+          }
+        }
+        const buttons = [...document.querySelectorAll(`${CHARACTER_SELECTOR} .MuiTab-root`)]
+          .filter(button => hasKey(button, TAB_KEY));
+        for (const button of buttons) button.setAttribute(TAB_ATTRIBUTE, "");
+        for (const link of document.querySelectorAll(NAV_SELECTOR)) {
+          if (hasKey(link, "house")) {
+            if (buttons.length) link.setAttribute(NAV_ATTRIBUTE, "");
+            else link.removeAttribute(NAV_ATTRIBUTE);
+          }
+        }
+        if (buttons.length && core.state.navTarget === "house" && typeof core.handleChangeNavTarget === "function") {
+          for (const instance of liveInstances) instance.handleTabChanged(TAB_KEY);
+          core.handleChangeNavTarget("my stuff");
+        }
+      } catch (error) {
+        document.querySelectorAll(`[${NAV_ATTRIBUTE}]`).forEach(node => node.removeAttribute(NAV_ATTRIBUTE));
+        report(error);
+      }
+    }
+
+    function refresh() {
+      if (scheduled) return;
+      scheduled = true;
+      requestAnimationFrame(sync);
+    }
+
+    const style = document.createElement("style");
+    const nonce = document.querySelector("script[nonce]")?.nonce;
+    if (nonce) style.nonce = nonce;
+    style.textContent = `[${NAV_ATTRIBUTE}] { display: none !important; }`;
+    (document.head || document.documentElement).appendChild(style);
+    const observer = new MutationObserver(records => {
+      if (records.some(record => [...record.addedNodes, ...record.removedNodes].some(node =>
+        node.nodeType === 1 && (node.matches(structure) || node.querySelector(structure))))) refresh();
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+    refresh();
+  }
+
   // Integrated from the MIT-licensed market highlighter 20261211.0.10.23.
   // DOM readers and rendering stay isolated; tick and suggestion math are shared.
   function installMarketHints({ binPrice, suggestedPrice, priceBounds, isEnabled }) {
@@ -3955,6 +4138,7 @@
   }
 
   loadState();
+  installHouseInventoryTab();
   marketHints = installMarketHints({
     binPrice: marketBinPrice,
     suggestedPrice: suggestedMarketPrice,

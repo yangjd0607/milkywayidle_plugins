@@ -144,7 +144,9 @@
 
 ## 战利品待售队列 · 智能出售
 
-- 当前交付：`outputs/MWI-Battle-Loot-Sale-Queue.user.js`，版本 `20261228.0.10.29`；说明：`outputs/MWI-Battle-Loot-Sale-Queue-使用说明.md`。
+- `.30` 将新版左侧房屋迁回角色库存标签栏：通过原生MainPanel纯渲染结果取得HousePanel组件类型，在CharacterManagement原生renderTabbedLayout返回的tabsData和children末尾成对追加“房屋”，不搬DOM、不复制房间HTML、不创建另一套升级流程。标签选择及响应式布局均走原生TabsComponent；桌面右侧、窄屏“我的物品”内共用同一实现。原生房屋组件按需挂载，实时读取当前角色房间／增益／库存及原生处理器；房间／增益更新后仅刷新当前选中的房屋标签，不轮询整表。结构变动时重新发现组件，原生房屋标签已存在则不重复添加；确认迁移标签实际出现后才隐藏左侧房屋，识别失败保留原入口。当前原本停在房屋主页面时用原生导航转到我的物品并选中房屋。未自动升级／购买／生产／交易，不改收益2和库存工具样式。
+
+- 当前交付：`outputs/MWI-Battle-Loot-Sale-Queue.user.js`，版本 `20261230.0.10.30`；说明：`outputs/MWI-Battle-Loot-Sale-Queue-使用说明.md`。
 - 用户原版基线为 NoTimeee `0.15.0`，未经修改归档 `outputs/upstream/MWI-Battle-Loot-Sale-Queue-0.15.0.user.js`；SHIIN `2.0.1` 参考源码归档 `outputs/upstream/MWI-Batch-Inventory-Actions-2.0.1.user.js`。保留 MIT 许可与署名。发布至 `yangjd0607/milkywayidle_plugins` 的 `master`，保留独立名称、namespace、固定 GitHub Raw 更新地址；安装时停用原版和旧副本，保留仓库其他插件。
 - 队列只收集普通（强化等级0）可交易战斗掉落；背包原工具条位置保留一键开箱和一键出售仓库，不增加购买功能。背包库存选择独立于战利品选择，不把普通仓库物品或开箱产出当作战斗掉落入队。
 - `.13` 取消“右一总量＜T”的独立右卖分支和设置，旧T值不再载入或生效，不新增Q。P＞右一时挂P；P＝右一时仅当当前显示左一同价档数量≥当前显示右一同价档数量×R才挂右一，否则原左一排队。R默认80%，可配置并按角色保存，包含等号。P＜右一、缺少卖一或必要精确数据时跳过并说明原因。
