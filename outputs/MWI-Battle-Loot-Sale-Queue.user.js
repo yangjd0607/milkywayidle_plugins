@@ -1,9 +1,9 @@
 // ==UserScript==
-// @name         MWI 战利品待售队列 - 智能出售
+// @name         市场伴侣
 // @namespace    https://github.com/yangjd0607/milkywayidle_plugins/battle-loot-sale
-// @version      20261231.0.10.33
+// @version      20270101.0.10.34
 // @author       NoTimeee
-// @description  战利品智能出售、批量开箱和仓库出售，内置市场买卖价格提示及档位配色，自动识别有效成交区间。
+// @description  战利品智能出售、批量开箱与仓库出售、市场价格提示、库存房屋标签及任务满额时间。
 // @license      MIT
 // @match        https://www.milkywayidlecn.com/game*
 // @match        https://www.milkywayidle.com/game*
@@ -65,7 +65,7 @@
   "use strict";
 
   if (launcherId) document.getElementById(launcherId)?.setAttribute("data-started", "true");
-  const VERSION = "20261231.0.10.33";
+  const VERSION = "20270101.0.10.34";
   const INSTANCE_ATTRIBUTE = "data-mwi-battle-loot-smart-sale";
   if (document.documentElement.hasAttribute(INSTANCE_ATTRIBUTE)) return;
   document.documentElement.setAttribute(INSTANCE_ATTRIBUTE, VERSION);
@@ -1465,7 +1465,7 @@
       const map = getInitData()?.itemDetailMap;
       return map && typeof map === "object" ? map : null;
     } catch (error) {
-      console.warn("[MWI 战利品待售队列] 读取游戏物品资料失败", error);
+      console.warn("[市场伴侣] 读取游戏物品资料失败", error);
       return null;
     }
   }
@@ -1618,7 +1618,7 @@
       try {
         if (api.openMarketplace(item.itemHrid, item.enhancementLevel || 0)) return true;
       } catch (error) {
-        console.warn("[MWI 战利品待售队列] marketplace API failed", error);
+        console.warn("[市场伴侣] marketplace API failed", error);
       }
     }
     return fallbackOpenMarketplace(item);
@@ -2907,12 +2907,12 @@
     const visibleCount = visibleQueueEntries(inventory).length;
     inventoryVisibility = inventoryVisibilityKey(inventory);
     const valuation = queueValuation(inventory);
-    root.innerHTML = `<button class="mwi-sale-toggle" type="button" aria-label="战后处理清单，点击展开或收起，拖动移动" aria-expanded="${state.expanded}" data-open="${state.expanded}">
+    root.innerHTML = `<button class="mwi-sale-toggle" type="button" aria-label="市场伴侣，点击展开或收起，拖动移动" aria-expanded="${state.expanded}" data-open="${state.expanded}">
       ${current ? iconMarkup(current, "mwi-sale-bubble-icon") : '<span class="mwi-sale-bubble-icon" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3h6l-1 7 4 4v2H6v-2l4-4-1-7Z"/><path d="M12 16v5"/></svg></span>'}
       ${visibleCount ? `<span class="mwi-sale-badge">${visibleCount}</span>` : ""}
       ${batch.source === "queue" && (working || batch.phase === "preview") ? `<span class="mwi-sale-work-badge">${batch.phase === "preview" ? "待确认" : batch.phase === "running" ? "处理中" : "读报价"}</span>` : ""}
       </button>
-      ${state.expanded ? `<div class="mwi-sale-card"><div class="mwi-sale-title"><span>战后处理 · ${visibleCount} 项</span><button class="mwi-sale-close" type="button" data-action="collapse" aria-label="收起战后处理清单">×</button></div>
+      ${state.expanded ? `<div class="mwi-sale-card"><div class="mwi-sale-title"><span>市场伴侣 · ${visibleCount} 项</span><button class="mwi-sale-close" type="button" data-action="collapse" aria-label="收起市场伴侣">×</button></div>
       <div class="mwi-sale-batch-note" data-collection-status role="status">${escapeHtml(collectionStatusText())}</div>
       <div class="mwi-sale-select-row"><button type="button" data-action="select-all" ${working ? "disabled" : ""}>全选</button><button type="button" data-action="select-invert" ${working ? "disabled" : ""}>反选</button><button type="button" data-action="select-none" aria-label="取消全选" ${working ? "disabled" : ""}>取消</button><button type="button" data-action="lock-selected" title="锁定已勾选物品，持续累计；手动解锁前不参与上架">锁定所选</button><button type="button" data-action="collect" aria-label="刷新累计战斗掉落" ${working || collection.pending ? "disabled" : ""}>刷新</button><button type="button" data-action="clear" aria-label="清空待售队列" ${batch.phase === "running" || (state.busy && batch.source !== "queue") || (state.busy && !["preparing", "preview"].includes(batch.phase)) || (!state.queue.length && !state.deferredLoot.length) ? "disabled" : ""}>清空</button></div>
       ${hasBatch ? `<div id="${BATCH_PANEL_ID}"></div>` : `${visibleCount ? idleIconGridMarkup(inventory) : '<div class="mwi-sale-batch-note">当前没有数量已确认且库存大于零的战利品。自动获取不会自动交易。</div>'}${visibleCount ? `<div class="mwi-sale-row"><button data-action="list" title="勾选物品后点击上架，才读取当前价格">上架</button></div>` : ""}`}
@@ -3179,6 +3179,106 @@
       const message = document.getElementById(ROOT_ID)?.querySelector(".mwi-sale-msg");
       if (message && message.textContent !== state.collectionError) message.textContent = state.collectionError;
     }
+  }
+
+  function installTaskCapacityTime() {
+    const PANEL_SELECTOR = '[class*="TasksPanel_tasksPanel__"]';
+    const TABS_SELECTOR = '[class*="TasksPanel_tabsComponentContainer__"]';
+    const TIME_CLASS = "mwi-market-companion-task-time";
+    let scheduled = false;
+
+    function taskData(panel) {
+      for (let fiber = findReactFiber(panel), depth = 0; fiber && depth < 70; fiber = fiber.return, depth++) {
+        const props = fiber.stateNode?.props;
+        if (props?.characterInfo && typeof props.characterQuestMap?.forEach === "function") return props;
+      }
+      return findTradeCore()?.state;
+    }
+
+    function estimate(data, now) {
+      const info = data?.characterInfo;
+      const quests = data?.characterQuestMap;
+      if (!info || typeof quests?.forEach !== "function") return null;
+      const capacity = info.taskSlotCap;
+      const cooldownHours = info.taskCooldownHours;
+      let count = info.unreadTaskCount;
+      if (!Number.isSafeInteger(capacity) || capacity < 1 || !Number.isSafeInteger(count) || count < 0 ||
+          !Number.isFinite(cooldownHours) || cooldownHours <= 0 || info.lastTaskTimestamp == null) return null;
+      // Match the native task-slot counter: unread tasks plus all random tasks,
+      // including completed tasks whose rewards have not yet been claimed.
+      quests.forEach(quest => { if (quest?.category === "/quest_category/random_task") count++; });
+      const lastTaskAt = new Date(info.lastTaskTimestamp).getTime();
+      if (!Number.isFinite(lastTaskAt)) return null;
+      const cooldownMs = cooldownHours * 3600000;
+      const nextTaskAt = lastTaskAt + cooldownMs;
+      const remainingMs = Math.max(0, nextTaskAt - now);
+      // The current countdown grants the first task. Count that arrival
+      // before calculating the intervals up to capacity + one task.
+      // At capacity, the next arrival itself is the requested final time.
+      const cycles = Math.max(0, capacity - count);
+      const deadline = now + remainingMs + cycles * cooldownMs;
+      if (!Number.isFinite(deadline) || !Number.isFinite(new Date(deadline).getTime())) return null;
+      return { count, capacity, cooldownHours, nextTaskAt, cycles, deadline };
+    }
+
+    function shortDate(timestamp) {
+      const date = new Date(timestamp);
+      const pad = value => String(value).padStart(2, "0");
+      return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+    }
+
+    function refresh() {
+      scheduled = false;
+      const now = Date.now();
+      for (const panel of document.querySelectorAll(PANEL_SELECTOR)) {
+        const data = taskData(panel);
+        const bar = panel.querySelector(`${TABS_SELECTOR} .MuiTabs-flexContainer`);
+        let label = panel.querySelector(`.${TIME_CLASS}`);
+        if (!bar || data?.characterInfo?.isTutorialCompleted === false) { label?.remove(); continue; }
+        if (!label) {
+          label = document.createElement("time");
+          label.className = TIME_CLASS;
+          label.style.cssText = "color:#fff;align-self:center;flex:0 1 auto;min-width:0;margin-left:12px;font-size:13px;line-height:1.4;overflow-wrap:anywhere;font-variant-numeric:tabular-nums;";
+        }
+        if (label.parentElement !== bar) bar.appendChild(label);
+        const result = estimate(data, now);
+        if (!result) {
+          if (label.textContent !== "满额时间：待任务数据") label.textContent = "满额时间：待任务数据";
+          label.removeAttribute("datetime");
+          label.title = "任务槽数、冷却或下一次任务时间尚未就绪";
+          continue;
+        }
+        const text = `满额时间：${shortDate(result.deadline)}`;
+        if (label.textContent !== text) label.textContent = text;
+        const datetime = new Date(result.deadline).toISOString();
+        if (label.dateTime !== datetime) label.dateTime = datetime;
+        label.title = `当前任务 ${result.count}/${result.capacity}，每 ${result.cooldownHours} 小时一次\n` +
+          `下一次任务：${new Date(result.nextTaskAt).toLocaleString()}\n` +
+          `先计入下一次到账，再算至满槽后下一次：当前时间＋下一次剩余时间＋max(总槽数－当前任务数,0)×冷却时长\n` +
+          `下一次到账后再计 ${result.cycles} 个完整周期，预计 ${new Date(result.deadline).toLocaleString()}`;
+      }
+    }
+
+    function schedule() {
+      if (scheduled) return;
+      scheduled = true;
+      requestAnimationFrame(refresh);
+    }
+
+    const observer = new MutationObserver(records => {
+      if (records.some(record => {
+        const target = record.target.nodeType === 1 ? record.target : record.target.parentElement;
+        if (target?.closest(`.${TIME_CLASS}`)) return false;
+        const changed = [...record.addedNodes, ...record.removedNodes];
+        if (changed.length && changed.every(node => node.nodeType === 1 && node.classList.contains(TIME_CLASS))) return false;
+        return target?.closest(PANEL_SELECTOR) || changed.some(node => node.nodeType === 1 &&
+          (node.matches(PANEL_SELECTOR) || node.querySelector(PANEL_SELECTOR)));
+      })) schedule();
+    });
+    observer.observe(document.body, { childList: true, characterData: true, subtree: true });
+    document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") schedule(); });
+    window.addEventListener("pageshow", schedule);
+    schedule();
   }
 
   function installHouseInventoryTab() {
@@ -4174,6 +4274,7 @@
   }
 
   loadState();
+  installTaskCapacityTime();
   installHouseInventoryTab();
   marketHints = installMarketHints({
     binPrice: marketBinPrice,
