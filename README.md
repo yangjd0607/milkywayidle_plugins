@@ -2,12 +2,13 @@
 
 ## 战利品待售队列 · 智能出售
 
-当前版本：**20261231.0.10.31**。
+当前版本：**20261231.0.10.32**。
 
 **[点击安装／订阅自动更新](https://raw.githubusercontent.com/yangjd0607/milkywayidle_plugins/master/outputs/MWI-Battle-Loot-Sale-Queue.user.js)**
 
 镜像：[jsDelivr](https://cdn.jsdelivr.net/gh/yangjd0607/milkywayidle_plugins@master/outputs/MWI-Battle-Loot-Sale-Queue.user.js) · [Fastly](https://fastly.jsdelivr.net/gh/yangjd0607/milkywayidle_plugins@master/outputs/MWI-Battle-Loot-Sale-Queue.user.js)。分支镜像可能缓存旧版，交付可用已核对的固定提交镜像；自动更新保留GitHub Raw地址。安装后刷新并停用原版、原独立批量脚本、独立市场提示及旧副本。
 
+- `.32` 修复房屋标签未迁移：改从当前组件树和原生标签数据识别，不再缓存首次失败结果；数据就绪、导航／布局变化后重试。新标签出现后隐藏左侧入口，复用原生房屋功能。
 - `.31` 库存开箱或出售结束后自动退出选择并清空勾选，保留结果消息和待核对保护；取消预览保留选择。
 - `.30` 房屋迁回库存／装备所在的原生标签栏：宽屏右侧、窄屏“我的物品”内显示，确认新标签出现才隐藏左侧入口。复用原生房间及升级弹窗，跟随当前角色和材料更新，不自动建设或交易。
 - 自动读取服务器保留的累计战斗日志，补齐仍有库存的离线战利品；登录／重连／回前台同步，在线每30秒更新，逐记录逐物品持久化去重，清空不回填旧日志。只处理普通+0战斗掉落。

@@ -1,6 +1,6 @@
 # 战利品待售队列 · 智能出售
 
-版本：`20261231.0.10.31`。安装文件：`MWI-Battle-Loot-Sale-Queue.user.js`。
+版本：`20261231.0.10.32`。安装文件：`MWI-Battle-Loot-Sale-Queue.user.js`。
 
 [GitHub 安装／自动更新](https://raw.githubusercontent.com/yangjd0607/milkywayidle_plugins/master/outputs/MWI-Battle-Loot-Sale-Queue.user.js) · [jsDelivr](https://cdn.jsdelivr.net/gh/yangjd0607/milkywayidle_plugins@master/outputs/MWI-Battle-Loot-Sale-Queue.user.js) · [Fastly](https://fastly.jsdelivr.net/gh/yangjd0607/milkywayidle_plugins@master/outputs/MWI-Battle-Loot-Sale-Queue.user.js)
 
@@ -9,6 +9,8 @@
 基于NoTimeee 0.15.0及SHIIN 2.0.1参考流程，保留MIT许可与署名。未经修改源码分别归档于 `upstream/MWI-Battle-Loot-Sale-Queue-0.15.0.user.js` 和 `upstream/MWI-Batch-Inventory-Actions-2.0.1.user.js`。
 
 ## 本版变化
+
+- `.32` 修复房屋迁移没有生效：取消对可选组件属性和固定渲染方法的依赖，初次读取失败会在游戏资料就绪、切换导航或页面结构重建后重新识别。新房屋标签出现后隐藏左侧入口。
 
 - `.31` 库存开箱或出售结束后自动退出批量选择并清空勾选；部分失败、停止或待核对同样收起选择框，结果消息与待核对保护保留。仅取消预览时保留选择，便于重新处理。
 
@@ -161,3 +163,5 @@ R默认80%，可设非负百分比，按角色保存。旧T值不再载入、显
 `.30` 仅通过主脚本语法检查，并核对新版公开前端`main.b45419e4.chunk.js`的MainPanel、CharacterManagement、TabsComponent和HousePanel实现；未连接登录后的游戏验证桌面／手机布局。最小手动确认：刷新后宽屏右侧标签栏有房屋、左侧入口隐藏；点房屋应有原生房间与增益说明，打开一个房间可查看成本后关闭，无需确认升级。缩窄窗口后进入“我的物品”仍有房屋标签，切回库存／装备／收益2不残留房屋面板，切换角色后显示该角色的房间。若新标签未出现，左侧入口应保持可用。无需生产、交易或建设。
 
 `.31` 仅通过主脚本语法检查，未登录执行真实开箱／出售。用户下次自行操作完成后，预期按钮恢复“批量选择”、物品及分类勾选框消失；再次进入选择模式应全部未选。取消提交前预览应保留选择；结果待核对时仍须先核对库存／挂单，勿重复提交。
+
+`.32` 本轮仅通过脚本语法检查，并核对国服当前公开前端`main.b45419e4.chunk.js`，未连接登录后的游戏复现截图。最小手动确认：更新并刷新后，右侧库存／装备同一栏应出现房屋，左侧原入口隐藏；点新标签可查看房间并打开成本说明后取消。缩窄窗口，进入我的物品仍能切换房屋和库存；如果启动时数据尚未就绪，资料就绪后应重新识别。无需确认任何房屋升级或交易。

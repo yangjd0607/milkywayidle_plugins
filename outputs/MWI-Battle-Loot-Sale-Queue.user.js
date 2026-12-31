@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MWI 战利品待售队列 - 智能出售
 // @namespace    https://github.com/yangjd0607/milkywayidle_plugins/battle-loot-sale
-// @version      20261231.0.10.31
+// @version      20261231.0.10.32
 // @author       NoTimeee
 // @description  战利品智能出售、批量开箱和仓库出售，内置市场买卖价格提示及档位配色，自动识别有效成交区间。
 // @license      MIT
@@ -65,7 +65,7 @@
   "use strict";
 
   if (launcherId) document.getElementById(launcherId)?.setAttribute("data-started", "true");
-  const VERSION = "20261231.0.10.31";
+  const VERSION = "20261231.0.10.32";
   const INSTANCE_ATTRIBUTE = "data-mwi-battle-loot-smart-sale";
   if (document.documentElement.hasAttribute(INSTANCE_ATTRIBUTE)) return;
   document.documentElement.setAttribute(INSTANCE_ATTRIBUTE, VERSION);
@@ -3190,7 +3190,6 @@
     const NAV_SELECTOR = '[class*="NavigationBar_navigationLink__"]';
     const structure = `${CHARACTER_SELECTOR}, ${MAIN_SELECTOR}, ${NAV_SELECTOR}, .MuiTabs-flexContainer, .MuiTab-root`;
     const patchedLayouts = new WeakSet();
-    const refreshedInstances = new WeakSet();
     let source = null;
     let houseTemplate = null;
     let core = null;
@@ -3244,40 +3243,76 @@
     }
 
     function patchLayout(instance) {
-      const prototype = Object.getPrototypeOf(instance);
-      if (patchedLayouts.has(prototype)) return false;
-      const original = prototype.renderTabbedLayout;
-      if (typeof original !== "function") return false;
-      prototype.renderTabbedLayout = function (...args) {
+      if (patchedLayouts.has(instance) || typeof instance.render !== "function") return false;
+      const original = instance.render;
+      instance.render = function (...args) {
         const layout = original.apply(this, args);
-        try {
-          const tabs = layout?.props?.children;
-          const data = tabs?.props?.tabsData;
-          const children = tabs?.props?.children;
-          if (!houseTemplate || !core?.state?.character || !source ||
-              !Array.isArray(data) || !Array.isArray(children) || children.length !== data.length ||
-              data.some(tab => tab.key === "house" || tab.key === TAB_KEY)) return layout;
-          const label = typeof this.props.t === "function" ? this.props.t("housePanel.house") : "房屋";
-          const house = currentHouseElement(this.state.tabKey === TAB_KEY);
-          const nextTabs = { ...tabs, props: { ...tabs.props,
-            tabsData: [...data, { key: TAB_KEY, label }], children: [...children, house] } };
-          return { ...layout, props: { ...layout.props, children: nextTabs } };
-        } catch (error) { report(error); return layout; }
+        if (!houseTemplate || !core?.state?.character || !source) return layout;
+        const appendHouse = element => {
+          if (Array.isArray(element)) {
+            const children = element.map(appendHouse);
+            return children.some((child, index) => child !== element[index]) ? children : element;
+          }
+          if (!element?.props) return element;
+          const data = element.props.tabsData;
+          const children = element.props.children;
+          // Find the inventory's own TabsComponent, independent of optional
+          // wrapper divs or the name/binding of renderTabbedLayout.
+          if (Array.isArray(data) && Array.isArray(children) && data.length === children.length &&
+              data.some(tab => tab.key === "inventory") && data.some(tab => tab.key === "equipment")) {
+            if (data.some(tab => tab.key === "house" || tab.key === TAB_KEY)) return element;
+            const label = typeof this.props.t === "function" ? this.props.t("housePanel.house") : "房屋";
+            return { ...element, props: { ...element.props,
+              tabsData: [...data, { key: TAB_KEY, label }],
+              children: [...children, currentHouseElement(this.state.tabKey === TAB_KEY)] } };
+          }
+          const next = appendHouse(children);
+          return next === children ? element : { ...element, props: { ...element.props, children: next } };
+        };
+        try { return appendHouse(layout); }
+        catch (error) { report(error); return layout; }
       };
-      patchedLayouts.add(prototype);
+      patchedLayouts.add(instance);
       return true;
+    }
+
+    function currentComponents() {
+      let main = null;
+      const characters = new Set();
+      // Use the current root, rather than a DOM node's old alternate fiber.
+      // Optional CharacterManagement props can be omitted by client versions.
+      const queue = coreRoot?.current ? [coreRoot.current] : [];
+      for (let index = 0; index < queue.length && index < 5000; index++) {
+        const fiber = queue[index];
+        const instance = fiber.stateNode;
+        if (typeof instance?.render === "function") {
+          if (typeof instance.props?.buyHouseRoomHandler === "function" && typeof instance.props.navTarget === "string") main = instance;
+          if (typeof instance.handleTabChanged === "function" && typeof instance.renderTab === "function" &&
+              typeof instance.props?.openLootHandler === "function") characters.add(instance);
+        }
+        for (let child = fiber.child; child && queue.length < 5000; child = child.sibling) queue.push(child);
+      }
+      main ||= instanceAt(document.querySelector(MAIN_SELECTOR), instance =>
+        typeof instance?.render === "function" && typeof instance.props?.buyHouseRoomHandler === "function" &&
+        typeof instance.props.navTarget === "string");
+      for (const node of document.querySelectorAll(CHARACTER_SELECTOR)) {
+        const instance = instanceAt(node, candidate => typeof candidate?.render === "function" &&
+          typeof candidate.renderTab === "function" && typeof candidate.handleTabChanged === "function");
+        if (instance) characters.add(instance);
+      }
+      return { main, characters: [...characters] };
     }
 
     function watchHouseUpdates(nextCore) {
       if (core === nextCore) return;
       core = nextCore;
-      houseInputs = [core.state.character, core.state.characterHouseRoomDict, core.state.houseActionTypeBuffsDict];
+      houseInputs = [core.state.character, core.state.characterHouseRoomDict, core.state.houseActionTypeBuffsDict, core.state.isLoading];
       const original = core.componentDidUpdate;
       core.componentDidUpdate = function (...args) {
         const result = original?.apply(this, args);
         try {
           if (this !== core) return result;
-          const inputs = [this.state.character, this.state.characterHouseRoomDict, this.state.houseActionTypeBuffsDict];
+          const inputs = [this.state.character, this.state.characterHouseRoomDict, this.state.houseActionTypeBuffsDict, this.state.isLoading];
           if (inputs.some((value, index) => value !== houseInputs[index])) {
             houseInputs = inputs;
             // House data is no longer a CharacterManagement prop in the new
@@ -3296,35 +3331,31 @@
       scheduled = false;
       try {
         const nextCore = findTradeCore();
-        const nextSource = instanceAt(document.querySelector(MAIN_SELECTOR), candidate =>
-          typeof candidate?.renderSkillPanels === "function" && typeof candidate.renderMarketplace === "function" &&
-          candidate.props?.characterManagementComponent);
+        if (nextCore) watchHouseUpdates(nextCore);
+        const components = currentComponents();
+        const nextSource = components.main;
         if (!nextCore || !nextSource) {
           document.querySelectorAll(`[${NAV_ATTRIBUTE}]`).forEach(node => node.removeAttribute(NAV_ATTRIBUTE));
           if (startupRetries++ < 5) setTimeout(refresh, 1000);
           return;
         }
-        if (source !== nextSource) {
+        if (source !== nextSource || !houseTemplate) {
           source = nextSource;
-          // Call the verified, pure native renderer with a separate view-only
-          // receiver to obtain its HousePanel element. Nothing is mounted here,
-          // and neither the real navigation props nor state are changed.
+          // An unsuccessful early read is never cached. Data-ready lifecycle
+          // updates and native navigation retry even on the same MainPanel.
+          houseTemplate = null;
           const view = Object.create(source);
           Object.defineProperty(view, "props", { value: { ...source.props, navTarget: "house" } });
           houseTemplate = findHouseElement(source.render.call(view));
         }
-        if (!houseTemplate) return;
-        watchHouseUpdates(nextCore);
-        liveInstances = [...new Set([...document.querySelectorAll(CHARACTER_SELECTOR)].map(node =>
-          instanceAt(node, candidate => typeof candidate?.renderTabbedLayout === "function" &&
-            typeof candidate.renderTab === "function" && typeof candidate.handleTabChanged === "function" &&
-            candidate.props?.characterItemByLocationMap)).filter(Boolean))];
+        if (!houseTemplate) {
+          document.querySelectorAll(`[${NAV_ATTRIBUTE}]`).forEach(node => node.removeAttribute(NAV_ATTRIBUTE));
+          if (startupRetries++ < 5) setTimeout(refresh, 1000);
+          return;
+        }
+        liveInstances = components.characters;
         for (const instance of liveInstances) {
-          patchLayout(instance);
-          if (!refreshedInstances.has(instance)) {
-            refreshedInstances.add(instance);
-            instance.forceUpdate();
-          }
+          if (patchLayout(instance)) instance.forceUpdate();
         }
         const buttons = [...document.querySelectorAll(`${CHARACTER_SELECTOR} .MuiTab-root`)]
           .filter(button => hasKey(button, TAB_KEY));
@@ -3361,6 +3392,11 @@
         node.nodeType === 1 && (node.matches(structure) || node.querySelector(structure))))) refresh();
     });
     observer.observe(document.body, { childList: true, subtree: true });
+    document.addEventListener("click", event => {
+      if (event.target instanceof Element && event.target.closest(`${NAV_SELECTOR}, ${CHARACTER_SELECTOR} .MuiTab-root`)) refresh();
+    });
+    window.addEventListener("pageshow", refresh);
+    window.addEventListener("resize", refresh);
     refresh();
   }
 
