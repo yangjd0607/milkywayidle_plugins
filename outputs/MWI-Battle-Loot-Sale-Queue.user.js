@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MWI 战利品待售队列 - 智能出售
 // @namespace    https://github.com/yangjd0607/milkywayidle_plugins/battle-loot-sale
-// @version      20261231.0.10.32
+// @version      20261231.0.10.33
 // @author       NoTimeee
 // @description  战利品智能出售、批量开箱和仓库出售，内置市场买卖价格提示及档位配色，自动识别有效成交区间。
 // @license      MIT
@@ -65,7 +65,7 @@
   "use strict";
 
   if (launcherId) document.getElementById(launcherId)?.setAttribute("data-started", "true");
-  const VERSION = "20261231.0.10.32";
+  const VERSION = "20261231.0.10.33";
   const INSTANCE_ATTRIBUTE = "data-mwi-battle-loot-smart-sale";
   if (document.documentElement.hasAttribute(INSTANCE_ATTRIBUTE)) return;
   document.documentElement.setAttribute(INSTANCE_ATTRIBUTE, VERSION);
@@ -3185,6 +3185,7 @@
     const TAB_KEY = "mwi-sale-house";
     const NAV_ATTRIBUTE = "data-mwi-sale-house-nav";
     const TAB_ATTRIBUTE = "data-mwi-sale-house-tab";
+    const LABEL_ATTRIBUTE = "data-mwi-sale-house-label";
     const CHARACTER_SELECTOR = '[class*="CharacterManagement_characterManagement__"]';
     const MAIN_SELECTOR = '[class*="MainPanel_mainPanel__"]';
     const NAV_SELECTOR = '[class*="NavigationBar_navigationLink__"]';
@@ -3209,13 +3210,6 @@
         if (accepts(fiber.stateNode)) return fiber.stateNode;
       }
       return null;
-    }
-
-    function hasKey(node, key) {
-      for (let fiber = findReactFiber(node), depth = 0; fiber && depth < 16; fiber = fiber.return, depth++) {
-        if (fiber.key === key) return true;
-      }
-      return false;
     }
 
     function findHouseElement(tree) {
@@ -3261,7 +3255,11 @@
           if (Array.isArray(data) && Array.isArray(children) && data.length === children.length &&
               data.some(tab => tab.key === "inventory") && data.some(tab => tab.key === "equipment")) {
             if (data.some(tab => tab.key === "house" || tab.key === TAB_KEY)) return element;
-            const label = typeof this.props.t === "function" ? this.props.t("housePanel.house") : "房屋";
+            const text = typeof this.props.t === "function" ? this.props.t("housePanel.house") : "房屋";
+            // MUI maps/clones its tab children and normalizes React keys. Use a
+            // private DOM label marker as the mount receipt, not a fiber key.
+            const label = { ...houseTemplate, type: "span", key: null, ref: null,
+              props: { [LABEL_ATTRIBUTE]: "", children: text } };
             return { ...element, props: { ...element.props,
               tabsData: [...data, { key: TAB_KEY, label }],
               children: [...children, currentHouseElement(this.state.tabKey === TAB_KEY)] } };
@@ -3357,11 +3355,11 @@
         for (const instance of liveInstances) {
           if (patchLayout(instance)) instance.forceUpdate();
         }
-        const buttons = [...document.querySelectorAll(`${CHARACTER_SELECTOR} .MuiTab-root`)]
-          .filter(button => hasKey(button, TAB_KEY));
+        const buttons = [...new Set([...document.querySelectorAll(`${CHARACTER_SELECTOR} [${LABEL_ATTRIBUTE}]`)]
+          .map(label => label.closest(".MuiTab-root")).filter(Boolean))];
         for (const button of buttons) button.setAttribute(TAB_ATTRIBUTE, "");
         for (const link of document.querySelectorAll(NAV_SELECTOR)) {
-          if (hasKey(link, "house")) {
+          if (link.querySelector('[aria-label="navigationBar.house"], [alt="navigationBar.house"]')) {
             if (buttons.length) link.setAttribute(NAV_ATTRIBUTE, "");
             else link.removeAttribute(NAV_ATTRIBUTE);
           }
