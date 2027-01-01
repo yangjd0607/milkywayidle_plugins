@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         市场伴侣
 // @namespace    https://github.com/yangjd0607/milkywayidle_plugins/battle-loot-sale
-// @version      20270101.0.10.34
+// @version      20270101.0.10.35
 // @author       NoTimeee
 // @description  战利品智能出售、批量开箱与仓库出售、市场价格提示、库存房屋标签及任务满额时间。
 // @license      MIT
@@ -65,7 +65,7 @@
   "use strict";
 
   if (launcherId) document.getElementById(launcherId)?.setAttribute("data-started", "true");
-  const VERSION = "20270101.0.10.34";
+  const VERSION = "20270101.0.10.35";
   const INSTANCE_ATTRIBUTE = "data-mwi-battle-loot-smart-sale";
   if (document.documentElement.hasAttribute(INSTANCE_ATTRIBUTE)) return;
   document.documentElement.setAttribute(INSTANCE_ATTRIBUTE, VERSION);
@@ -2513,6 +2513,10 @@
       #${MARKET_NAV_ID} button:disabled{opacity:.5;cursor:not-allowed}
       #${ROOT_ID}{--mwi-sale-tile-size:48px}
       #${ROOT_ID} .mwi-sale-icon-grid{display:grid;grid-template-columns:repeat(auto-fill,var(--mwi-sale-tile-size));gap:5px;max-height:43vh;overflow:auto;margin:8px 0;padding:3px;touch-action:pan-y;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
+      #${ROOT_ID} .mwi-sale-loot-lists{max-height:43vh;overflow:auto;margin:8px 0;touch-action:pan-y;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
+      #${ROOT_ID} .mwi-sale-loot-section h3{margin:2px 0;font-size:12px;line-height:1.4;font-weight:600;color:#c7d4ea}
+      #${ROOT_ID} .mwi-sale-loot-section+.mwi-sale-loot-section{margin-top:8px;padding-top:6px;border-top:1px solid #42516b}
+      #${ROOT_ID} .mwi-sale-loot-section .mwi-sale-icon-grid{max-height:none;overflow:visible;margin:4px 0}
       #${ROOT_ID} .mwi-sale-icon-tile{position:relative;box-sizing:border-box;min-width:0;width:var(--mwi-sale-tile-size);height:var(--mwi-sale-tile-size);border:1px solid #54678e;border-radius:6px;background:#202c4d}
       #${ROOT_ID} .mwi-sale-icon-tile[data-selected="true"]{border-color:#ffd98a;background:#35496d}
       #${ROOT_ID} .mwi-sale-icon-tile[data-status="success"]{border-color:#80bf91;background:#243d32}
@@ -2626,7 +2630,7 @@
     const cardHeight = viewWidth <= 580 ? available : Math.min(available, viewHeight * .82);
     panel.style.width = `${Math.max(48, Math.min(530, viewWidth - 16))}px`;
     panel.style.maxHeight = `${cardHeight}px`;
-    const grid = panel.querySelector(".mwi-sale-icon-grid");
+    const grid = panel.querySelector(".mwi-sale-loot-lists") || panel.querySelector(".mwi-sale-icon-grid");
     if (grid) {
       // Allocate actual remaining height after controls/status, including when
       // settings open or the on-screen keyboard changes the visual viewport.
@@ -2852,7 +2856,18 @@
   }
 
   function idleIconGridMarkup(inventory) {
-    return `<div class="mwi-sale-icon-grid">${state.queue.map((item, index) => iconTileMarkup(item, index, inventory)).join("")}</div>`;
+    const groups = [
+      { title: "未锁定战利品", entries: [] },
+      { title: "锁定战利品", entries: [] },
+    ];
+    for (const entry of visibleQueueEntries(inventory)) {
+      groups[state.keepKeys.has(itemKey(entry.item)) ? 1 : 0].entries.push(entry);
+    }
+    return `<div class="mwi-sale-loot-lists">${groups.map(({ title, entries }) =>
+      `<section class="mwi-sale-loot-section" aria-label="${title}"><h3>${title}（${entries.length}）</h3>${entries.length
+        ? `<div class="mwi-sale-icon-grid">${entries.map(({ item, index }) => iconTileMarkup(item, index, inventory)).join("")}</div>`
+        : '<div class="mwi-sale-batch-note">暂无物品</div>'}</section>`
+    ).join("")}</div>`;
   }
 
   function renderBatchPanel() {
@@ -2896,6 +2911,7 @@
     if (!root) { root = document.createElement("div"); root.id = ROOT_ID; document.body.appendChild(root); }
     const oldScroll = root.querySelector(".mwi-sale-card")?.scrollTop || 0;
     const oldBatchScroll = root.querySelector(".mwi-batch-scroll")?.scrollTop || 0;
+    const oldLootScroll = root.querySelector(".mwi-sale-loot-lists")?.scrollTop || 0;
     const moreOpen = !!root.querySelector(".mwi-sale-more")?.open;
     const inventory = getInventoryCounts();
     applyStockValueOrder(inventory);
@@ -2963,6 +2979,8 @@
     syncCurrentItemActions();
     const card = root.querySelector(".mwi-sale-card");
     if (card) card.scrollTop = oldScroll;
+    const lootLists = root.querySelector(".mwi-sale-loot-lists");
+    if (lootLists) lootLists.scrollTop = oldLootScroll;
     const scroll = root.querySelector(".mwi-batch-scroll");
     if (scroll) scroll.scrollTop = oldBatchScroll;
     syncInventoryTools();
