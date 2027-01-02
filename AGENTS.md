@@ -144,6 +144,8 @@
 
 ## 市场伴侣（原战利品待售队列）
 
+- `.40` 针对用户报告两处卷轴时间都未显示，改为优先读取浮层DOM当前__reactProps中的原生React子元素expireTime，不再按根current简单切换alternate；倒计时fiber只作回退。卷轴菜单优先从React元素_owner确定原生物品实例，保留祖先及唯一打开物品回退，移除额外openLootHandler门槛；预计时间作为菜单独立块插入数量输入上方，继承原生文字颜色。补充浮层类名延迟赋值及原生悬停／点击发现入口，设置状态显示运行版本。没有新增网络请求、交易或常驻扫描。仅语法检查，原生窗口无法激活，未完成游戏内验证；最小确认见使用说明。
+
 - `.39` 新增卷轴到期时间：个人增益浮层读取原生倒计时expireTime，追加本地MM-DD HH:mm到期时间；库存卷轴菜单通过scrollDetail.personalBuffTypeHrid匹配characterBuffs[].hrid，以max(当前时间,同类增益expiresAt)＋所选数量×30分钟显示预计到期时间。数量输入及1／全部、原生增益／库存消息触发合并刷新；仅打开卷轴菜单时按分钟更新时钟。未知增益数据或无效数量不编造日期，不同类型不混用，不新增请求、不调用开箱或交易处理器。仅主脚本语法检查，未登录游戏；最小确认：悬停个人增益查看到期时间，打开卷轴菜单修改数量应每张增加30分钟，取消即可，无需实际使用。
 
 - `.38` 饮品预警改为每120000ms兜底检查；即时重算只由已配置饮品的准确库存数量变化、饮品槽配置／开放槽数变化、预警阈值变化、初始化／换角色／重连触发。复用collectionMessage已解析的原生消息，读取endCharacterItems绝对数量并仅比较tracked饮品；同数量快照、普通材料和经验变化不重算。适配items_updated和action_completed等任意携带endCharacterItems的原生回包；同帧更新合并到一帧，等原生状态更新后读取。
@@ -167,7 +169,7 @@
 
 - `.30` 将新版左侧房屋迁回角色库存标签栏：通过原生MainPanel纯渲染结果取得HousePanel组件类型，在CharacterManagement原生renderTabbedLayout返回的tabsData和children末尾成对追加“房屋”，不搬DOM、不复制房间HTML、不创建另一套升级流程。标签选择及响应式布局均走原生TabsComponent；桌面右侧、窄屏“我的物品”内共用同一实现。原生房屋组件按需挂载，实时读取当前角色房间／增益／库存及原生处理器；房间／增益更新后仅刷新当前选中的房屋标签，不轮询整表。结构变动时重新发现组件，原生房屋标签已存在则不重复添加；确认迁移标签实际出现后才隐藏左侧房屋，识别失败保留原入口。当前原本停在房屋主页面时用原生导航转到我的物品并选中房屋。未自动升级／购买／生产／交易，不改收益2和库存工具样式。
 
-- 当前交付：`outputs/MWI-Battle-Loot-Sale-Queue.user.js`，版本 `20270102.0.10.39`；说明：`outputs/MWI-Battle-Loot-Sale-Queue-使用说明.md`。
+- 当前交付：`outputs/MWI-Battle-Loot-Sale-Queue.user.js`，版本 `20270102.0.10.40`；说明：`outputs/MWI-Battle-Loot-Sale-Queue-使用说明.md`。
 - 用户原版基线为 NoTimeee `0.15.0`，未经修改归档 `outputs/upstream/MWI-Battle-Loot-Sale-Queue-0.15.0.user.js`；SHIIN `2.0.1` 参考源码归档 `outputs/upstream/MWI-Batch-Inventory-Actions-2.0.1.user.js`。保留 MIT 许可与署名。发布至 `yangjd0607/milkywayidle_plugins` 的 `master`，保留独立名称、namespace、固定 GitHub Raw 更新地址；安装时停用原版和旧副本，保留仓库其他插件。
 - 队列只收集普通（强化等级0）可交易战斗掉落；背包原工具条位置保留一键开箱和一键出售仓库，不增加购买功能。背包库存选择独立于战利品选择，不把普通仓库物品或开箱产出当作战斗掉落入队。
 - `.13` 取消“右一总量＜T”的独立右卖分支和设置，旧T值不再载入或生效，不新增Q。P＞右一时挂P；P＝右一时仅当当前显示左一同价档数量≥当前显示右一同价档数量×R才挂右一，否则原左一排队。R默认80%，可配置并按角色保存，包含等号。P＜右一、缺少卖一或必要精确数据时跳过并说明原因。

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         市场伴侣
 // @namespace    https://github.com/yangjd0607/milkywayidle_plugins/battle-loot-sale
-// @version      20270102.0.10.39
+// @version      20270102.0.10.40
 // @author       NoTimeee
 // @description  战利品智能出售、批量开箱与仓库出售、市场价格提示、库存房屋标签、任务满额时间、饮品库存预警及卷轴到期时间。
 // @license      MIT
@@ -65,7 +65,7 @@
   "use strict";
 
   if (launcherId) document.getElementById(launcherId)?.setAttribute("data-started", "true");
-  const VERSION = "20270102.0.10.39";
+  const VERSION = "20270102.0.10.40";
   const INSTANCE_ATTRIBUTE = "data-mwi-battle-loot-smart-sale";
   if (document.documentElement.hasAttribute(INSTANCE_ATTRIBUTE)) return;
   document.documentElement.setAttribute(INSTANCE_ATTRIBUTE, VERSION);
@@ -1756,7 +1756,7 @@
       if (node.textContent !== value) node.textContent = value;
     }
     const runtime = document.querySelector(`#${ROOT_ID} [data-runtime-status]`);
-    const source = `${executionSource} · ${coreReadSource} · 累计来源 ${location.hostname} 原生游戏连接`;
+    const source = `v${VERSION} · ${executionSource} · ${coreReadSource} · 累计来源 ${location.hostname} 原生游戏连接`;
     if (runtime && runtime.textContent !== source) runtime.textContent = source;
     syncBattleAddButton();
     syncListingAction();
@@ -2974,7 +2974,7 @@
       <label title="已配置饮品库存低于此值时，技能名称和等级标红；0为关闭">饮品预警 <input type="number" data-setting="drinkWarningThreshold" min="0" step="1" value="${state.settings.drinkWarningThreshold}" ${working ? "disabled" : ""}></label></div>
       <div class="mwi-sale-batch-note">成交区间自动识别：有有效上下限时使用，没有时按盘口判断。${document.getElementById("mwi-market-tier-style") ? "检测到旧市场提示脚本：请停用旧脚本并刷新，再使用内置提示。" : ""}</div>
       <div class="mwi-sale-batch-note">最优价高于右一直接挂单；等于右一时，左一总量≥右一总量×${state.settings.ratioPercent}% 才挂右一，否则左一排队。</div>
-      <div class="mwi-sale-batch-note" data-runtime-status>${escapeHtml(`${executionSource} · ${coreReadSource}`)}</div>
+      <div class="mwi-sale-batch-note" data-runtime-status>${escapeHtml(`v${VERSION} · ${executionSource} · ${coreReadSource}`)}</div>
       <div class="mwi-sale-batch-note">${valuation ? `按已查价物品的买一估算库存税后 ${formatCoins(valuation.stockTotal)}；${valuation.unpriced} 项未计价，${valuation.unknownStock} 项库存未读。` : "点击上架查价后显示参考估值。"} 默认按已查价物品库存估值降序排列，未查价项置后；提交前会重新核对订单簿。</div></details>
       <div class="mwi-sale-msg" role="status">${escapeHtml(state.message || state.collectionError)}</div></div>` : ""}`;
     root.querySelectorAll("[data-action]").forEach((button) => button.addEventListener("click", () => {
@@ -3424,11 +3424,24 @@
     let scheduled = false;
     let minuteTimer = 0;
 
-    function currentFiber(node) {
-      const fiber = findReactFiber(node);
-      let root = fiber;
-      while (root?.return) root = root.return;
-      return root?.stateNode?.current && root.stateNode.current !== root ? fiber?.alternate || fiber : fiber;
+    function hostProps(node) {
+      node = node?.wrappedJSObject || node;
+      if (!node) return null;
+      const key = Object.getOwnPropertyNames(node).find(name => name.startsWith("__reactProps$") || name.startsWith("__reactEventHandlers$"));
+      return key ? node[key] : findReactFiber(node)?.memoizedProps;
+    }
+
+    function inElements(tree, read) {
+      const queue = [tree];
+      for (let i = 0; i < queue.length && i < 160; i++) {
+        const element = queue[i];
+        if (Array.isArray(element)) { queue.push(...element); continue; }
+        if (!element || typeof element !== "object") continue;
+        const result = read(element);
+        if (result != null) return result;
+        if (element.props) queue.push(element.props.children);
+      }
+      return null;
     }
 
     function timestamp(value) {
@@ -3442,14 +3455,14 @@
       return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
     }
 
-    function setLine(host, message, expiry) {
+    function setLine(host, message, expiry, before = null) {
       let line = [...host.children].find(node => node.classList.contains(LINE_CLASS));
       if (!message) { line?.remove(); return; }
       if (!line) {
         line = document.createElement("div");
         line.className = LINE_CLASS;
-        line.style.cssText = "font-size:.85em;line-height:1.4;margin-top:4px;overflow-wrap:anywhere;color:var(--color-neutral-100,#eee)";
-        host.appendChild(line);
+        line.style.cssText = "font-size:.85em;line-height:1.4;margin-top:4px;max-width:100%;overflow-wrap:anywhere;color:inherit";
+        host.insertBefore(line, before);
       }
       if (line.textContent !== message) line.textContent = message;
       const title = Number.isFinite(expiry) ? new Date(expiry).toLocaleString("zh-CN", { hour12: false }) : "";
@@ -3459,7 +3472,13 @@
     function nativeExpiry(duration) {
       // The native countdown renders a text node. Read its exact expireTime,
       // rather than reconstructing a timestamp from the rounded countdown.
-      const root = currentFiber(duration);
+      const props = hostProps(duration);
+      const direct = inElements(props?.children, element => {
+        const expiry = timestamp(element.props?.expireTime);
+        return Number.isFinite(expiry) ? expiry : null;
+      });
+      if (direct != null) return direct;
+      const root = findReactFiber(duration);
       const stack = root ? [root] : [];
       for (let visited = 0; stack.length && visited < 120; visited++) {
         const fiber = stack.pop();
@@ -3471,11 +3490,25 @@
     }
 
     function nativeItem(menu) {
-      for (let fiber = currentFiber(menu), depth = 0; fiber && depth < 80; fiber = fiber.return, depth++) {
-        const item = fiber.stateNode;
-        if (item?.props?.itemHrid && typeof item.props.openLootHandler === "function" &&
-            item.state?.isActionMenuOpen === true && Object.prototype.hasOwnProperty.call(item.state, "actionAmount")) return item;
+      const accepts = item => typeof item?.props?.itemHrid === "string" &&
+        Number.isFinite(Number(item.props.count)) && item.state?.isActionMenuOpen === true;
+      // Portaled content can be owned by a different render branch. React's
+      // native menu elements retain their creator even when return paths differ.
+      const owner = inElements(hostProps(menu)?.children, element => {
+        const item = element._owner?.stateNode;
+        return accepts(item) ? item : null;
+      });
+      if (owner) return owner;
+      for (let fiber = findReactFiber(menu), depth = 0; fiber && depth < 80; fiber = fiber.return, depth++) {
+        if (accepts(fiber.stateNode)) return fiber.stateNode;
       }
+      const candidates = new Set();
+      for (const selected of document.querySelectorAll('[class*="Item_item__"][class*="Item_selected__"]')) {
+        for (let fiber = findReactFiber(selected), depth = 0; fiber && depth < 25; fiber = fiber.return, depth++) {
+          if (accepts(fiber.stateNode)) { candidates.add(fiber.stateNode); break; }
+        }
+      }
+      if (candidates.size === 1) return [...candidates][0];
       return null;
     }
 
@@ -3512,18 +3545,19 @@
         const core = findTradeCore();
         const detail = (core?.state?.itemDetailDict || getInitData()?.itemDetailMap)?.[item?.props?.itemHrid];
         const buffHrid = detail?.scrollDetail?.personalBuffTypeHrid;
-        const host = surface.querySelector('[class*="Item_itemInfo__"]');
-        if (!host) continue;
+        const host = surface;
+        const before = surface.querySelector('[class*="Item_amountInputContainer__"]');
+        // Keep our block outside native itemInfo's inline/text-only content.
         if (!buffHrid) { setLine(host, ""); continue; }
         const input = surface.querySelector('[class*="Item_amountInputContainer__"] input');
         const quantity = Number(input ? input.value : item.state.actionAmount);
         const count = Number(item.props.count);
         if (!Number.isSafeInteger(quantity) || quantity < 1 || !Number.isFinite(count) || quantity > count) {
-          setLine(host, "预计到期时间：请选择有效数量");
+          setLine(host, "预计到期时间：请选择有效数量", NaN, before);
           continue;
         }
         const buffs = core?.state?.characterBuffs;
-        if (!Array.isArray(buffs)) { setLine(host, "预计到期时间：等待增益数据"); continue; }
+        if (!Array.isArray(buffs)) { setLine(host, "预计到期时间：等待增益数据", NaN, before); continue; }
         const now = Date.now();
         let base = now;
         let unknown = false;
@@ -3535,10 +3569,10 @@
         }
         const expiry = base + quantity * SCROLL_MS;
         if (unknown || !Number.isFinite(new Date(expiry).getTime())) {
-          setLine(host, "预计到期时间：当前增益到期时间未确认");
+          setLine(host, "预计到期时间：当前增益到期时间未确认", NaN, before);
           continue;
         }
-        setLine(host, `预计到期时间：${dateText(expiry)}`, expiry);
+        setLine(host, `预计到期时间：${dateText(expiry)}`, expiry, before);
         needsClock = true;
       }
       // Only an open scroll menu needs a clock, at the displayed minute precision.
@@ -3554,15 +3588,16 @@
     const discovery = new MutationObserver(records => {
       if (records.some(record => {
         const target = record.target.nodeType === 1 ? record.target : record.target.parentElement;
+        if (record.type === "attributes") return target?.matches(SCOPE) && !watched.has(target);
         if (target?.closest(SCOPE)) return false;
         return [...record.addedNodes, ...record.removedNodes].some(node =>
           node.nodeType === 1 && (node.matches(SCOPE) || node.querySelector(SCOPE)));
       })) schedule();
     });
-    discovery.observe(document.body, { childList: true, subtree: true });
-    for (const type of ["input", "change", "click"]) {
+    discovery.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
+    for (const type of ["input", "change", "click", "pointerover", "touchstart"]) {
       document.addEventListener(type, event => {
-        if (event.target instanceof Element && event.target.closest(MENU)) schedule();
+        if (event.target instanceof Element && event.target.closest(`${SCOPE}, [class*="PersonalBuffs_personalBuffs__"], [class*="Item_item__"]`)) schedule();
       }, true);
     }
     document.addEventListener("visibilitychange", schedule);

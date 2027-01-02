@@ -1,6 +1,6 @@
 # 市场伴侣
 
-版本：`20270102.0.10.39`。安装文件：`MWI-Battle-Loot-Sale-Queue.user.js`。
+版本：`20270102.0.10.40`。安装文件：`MWI-Battle-Loot-Sale-Queue.user.js`。
 
 [GitHub 安装／自动更新](https://raw.githubusercontent.com/yangjd0607/milkywayidle_plugins/master/outputs/MWI-Battle-Loot-Sale-Queue.user.js) · [jsDelivr](https://cdn.jsdelivr.net/gh/yangjd0607/milkywayidle_plugins@master/outputs/MWI-Battle-Loot-Sale-Queue.user.js) · [Fastly](https://fastly.jsdelivr.net/gh/yangjd0607/milkywayidle_plugins@master/outputs/MWI-Battle-Loot-Sale-Queue.user.js)
 
@@ -9,6 +9,8 @@
 基于NoTimeee 0.15.0及SHIIN 2.0.1参考流程，保留MIT许可与署名。未经修改源码分别归档于 `upstream/MWI-Battle-Loot-Sale-Queue-0.15.0.user.js` 和 `upstream/MWI-Batch-Inventory-Actions-2.0.1.user.js`。
 
 ## 本版变化
+
+- `.40` 修正卷轴时间的数据读取与浮层挂载：到期时间优先直接读取原生React元素；卷轴菜单通过元素所属物品识别，预计时间单独放在数量输入上方，文字跟随原生颜色。补充延迟出现浮层的识别，设置内显示实际运行版本。
 
 - `.39` 个人增益显示卷轴“到期时间”；库存卷轴菜单显示“预计到期时间”，数量每增加1张延长30分钟，叠加该类型现有剩余时长。仅查看提示，不会自动使用。
 
@@ -231,3 +233,5 @@ R默认80%，可设非负百分比，按角色保存。旧T值不再载入、显
 只读取原生物品定义、当前增益和数量；不增加网络请求，不改数量、不自动使用卷轴。数据尚未就绪或数量无效时显示原因。只在浮层／菜单出现时观察相关区域；打开卷轴菜单时按显示精度每分钟刷新，关闭后停止时钟，不影响饮品两分钟检查策略。
 
 `.39` 仅通过主脚本语法检查，未连接登录后的游戏验证实际挂载与显示。最小手动确认：刷新后悬停个人增益，应保留原倒计时并多一行到期时间；打开卷轴菜单，将数量从1改为2，预计时间应增加30分钟，“全部”应按全部数量计算。已有同类剩余时间应继续叠加，其他卷轴类型独立。关闭菜单即可，无需实际消耗卷轴。设备时间应保持准确。
+
+`.40` 用户反馈上一版两处都没有显示，本版修正读取和挂载入口，不把上一版语法检查视为显示成功。主脚本语法检查通过；尝试读取游戏窗口时无法激活，当前无法确认真实显示。更新后刷新，先在市场伴侣“设置与更多”确认运行版本为20270102.0.10.40，再悬停个人增益；原倒计时下方应有到期时间。打开卷轴菜单，数量输入上方应有预计时间，1改2增加30分钟；关闭即可，无需使用卷轴。若仍无显示，需提供当前个人增益和卷轴菜单截图，以确定实际页面结构。
