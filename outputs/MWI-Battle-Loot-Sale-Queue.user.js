@@ -1,9 +1,9 @@
 // ==UserScript==
 // @name         市场伴侣
 // @namespace    https://github.com/yangjd0607/milkywayidle_plugins/battle-loot-sale
-// @version      20270102.0.10.36
+// @version      20270102.0.10.37
 // @author       NoTimeee
-// @description  战利品智能出售、批量开箱与仓库出售、市场价格提示、库存房屋标签及任务满额时间。
+// @description  战利品智能出售、批量开箱与仓库出售、市场价格提示、库存房屋标签、任务满额时间及饮品库存预警。
 // @license      MIT
 // @match        https://www.milkywayidlecn.com/game*
 // @match        https://www.milkywayidle.com/game*
@@ -65,7 +65,7 @@
   "use strict";
 
   if (launcherId) document.getElementById(launcherId)?.setAttribute("data-started", "true");
-  const VERSION = "20270102.0.10.36";
+  const VERSION = "20270102.0.10.37";
   const INSTANCE_ATTRIBUTE = "data-mwi-battle-loot-smart-sale";
   if (document.documentElement.hasAttribute(INSTANCE_ATTRIBUTE)) return;
   document.documentElement.setAttribute(INSTANCE_ATTRIBUTE, VERSION);
@@ -103,7 +103,7 @@
     selectedKeys: new Set(),
     selectionSeen: new Set(),
     keepKeys: new Set(),
-    settings: { ratioPercent: 80, autoCollect: true, marketHints: true },
+    settings: { ratioPercent: 80, autoCollect: true, marketHints: true, drinkWarningThreshold: 500 },
     lootScope: "",
     lootSeen: {},
     lootLogSeen: {},
@@ -131,6 +131,7 @@
   let cachedInventoryAt = 0;
   let marketData = null;
   let marketHints = null;
+  let drinkWarning = null;
   let marketVisibilityObserver = null;
   let observedMarketContainers = [];
   let saleMarketSession = false;
@@ -281,7 +282,7 @@
     state.selectedKeys = new Set();
     state.selectionSeen = new Set();
     state.keepKeys = new Set();
-    state.settings = { ratioPercent: 80, autoCollect: true, marketHints: true };
+    state.settings = { ratioPercent: 80, autoCollect: true, marketHints: true, drinkWarningThreshold: 500 };
     state.lootScope = "";
     state.lootSeen = {};
     state.lootLogSeen = {};
@@ -301,6 +302,8 @@
       if (Number.isFinite(ratio) && ratio >= 0) state.settings.ratioPercent = ratio;
       state.settings.autoCollect = saved?.settings?.autoCollect !== false;
       state.settings.marketHints = saved?.settings?.marketHints !== false;
+      const drinkThreshold = saved?.settings?.drinkWarningThreshold;
+      if (Number.isSafeInteger(drinkThreshold) && drinkThreshold >= 0) state.settings.drinkWarningThreshold = drinkThreshold;
       state.lootScope = typeof saved?.lootScope === "string" ? saved.lootScope : "";
       state.lootSeen = saved?.lootSeen && typeof saved.lootSeen === "object" ? saved.lootSeen : {};
       state.lootLogSeen = saved?.lootLogSeen && typeof saved.lootLogSeen === "object" ? saved.lootLogSeen : {};
@@ -325,6 +328,7 @@
       marketData = cached && typeof cached === "object" && !Array.isArray(cached) ? cached : null;
     } catch (_) { marketData = null; }
     marketHints?.refresh();
+    drinkWarning?.refresh();
   }
 
   function saveState() {
@@ -2961,7 +2965,8 @@
       <details class="mwi-sale-more" ${moreOpen ? "open" : ""}><summary>设置与更多</summary>
       <div class="mwi-sale-policy"><label>排队比例 <input type="number" data-setting="ratioPercent" min="0" step="0.1" value="${state.settings.ratioPercent}" ${working ? "disabled" : ""}> %</label>
       <label><input type="checkbox" data-setting="autoCollect" ${state.settings.autoCollect ? "checked" : ""} ${working ? "disabled" : ""}>自动收集</label>
-      <label><input type="checkbox" data-setting="marketHints" ${state.settings.marketHints ? "checked" : ""} ${working ? "disabled" : ""}>市场价格提示</label></div>
+      <label><input type="checkbox" data-setting="marketHints" ${state.settings.marketHints ? "checked" : ""} ${working ? "disabled" : ""}>市场价格提示</label>
+      <label title="已配置饮品库存低于此值时，技能名称和等级标红；0为关闭">饮品预警 <input type="number" data-setting="drinkWarningThreshold" min="0" step="1" value="${state.settings.drinkWarningThreshold}" ${working ? "disabled" : ""}></label></div>
       <div class="mwi-sale-batch-note">成交区间自动识别：有有效上下限时使用，没有时按盘口判断。${document.getElementById("mwi-market-tier-style") ? "检测到旧市场提示脚本：请停用旧脚本并刷新，再使用内置提示。" : ""}</div>
       <div class="mwi-sale-batch-note">最优价高于右一直接挂单；等于右一时，左一总量≥右一总量×${state.settings.ratioPercent}% 才挂右一，否则左一排队。</div>
       <div class="mwi-sale-batch-note" data-runtime-status>${escapeHtml(`${executionSource} · ${coreReadSource}`)}</div>
@@ -2986,13 +2991,15 @@
       const key = input.dataset.setting;
       const booleanSetting = ["autoCollect", "marketHints"].includes(key);
       const value = booleanSetting ? input.checked : Number(input.value);
-      if (!booleanSetting && (!input.value.trim() || !Number.isFinite(value) || value < 0)) {
+      if (!booleanSetting && (!input.value.trim() || !Number.isFinite(value) || value < 0 ||
+          (key === "drinkWarningThreshold" && !Number.isSafeInteger(value)))) {
         input.value = state.settings[key]; return;
       }
       state.settings[key] = value;
       if (key === "autoCollect" && value) collection.nextReadAt = 0;
       saveState();
       marketHints?.refresh();
+      drinkWarning?.refresh();
       if (batch.phase === "preview") closeBatch();
       scheduleQueueRender();
     }));
@@ -3200,6 +3207,7 @@
         render();
       }
       const core = syncCollectionConnection();
+      drinkWarning?.refresh(core);
       let changed = false;
       if (core && state.settings.autoCollect && !collection.pending
         && Date.now() >= Math.max(collection.nextReadAt, collection.lastRequestAt + 5000)
@@ -3222,6 +3230,90 @@
       const message = document.getElementById(ROOT_ID)?.querySelector(".mwi-sale-msg");
       if (message && message.textContent !== state.collectionError) message.textContent = state.collectionError;
     }
+  }
+
+  function installDrinkStockWarning() {
+    const ATTRIBUTE = "data-mwi-companion-low-drink";
+    const skills = new Set(["milking", "foraging", "woodcutting", "cheesesmithing", "crafting",
+      "tailoring", "cooking", "brewing", "alchemy", "enhancing"]);
+    const marked = new Set();
+    let warned = false;
+    const style = document.createElement("style");
+    style.id = `${ROOT_ID}-drink-warning-style`;
+    const nonce = document.querySelector("script[nonce]")?.nonce;
+    if (nonce) style.nonce = nonce;
+    style.textContent = `[${ATTRIBUTE}], [${ATTRIBUTE}] * { color: #ff5252 !important; }`;
+    (document.head || document.documentElement).appendChild(style);
+
+    function apply(next) {
+      for (const node of marked) {
+        if (!next.has(node)) { node.removeAttribute(ATTRIBUTE); marked.delete(node); }
+      }
+      for (const node of next) {
+        if (!node.hasAttribute(ATTRIBUTE)) node.setAttribute(ATTRIBUTE, "");
+        marked.add(node);
+      }
+    }
+
+    function actionForNav(nav) {
+      if (nav.querySelector('[aria-label="navigationBar.combat"], [alt="navigationBar.combat"]')) return "/action_types/combat";
+      for (const icon of nav.querySelectorAll("svg use")) {
+        const href = icon.getAttribute("href") || icon.getAttribute("xlink:href") || "";
+        if (!href.includes("skills_sprite.")) continue;
+        const skill = href.split("#")[1];
+        if (skills.has(skill)) return `/action_types/${skill}`;
+      }
+      return null;
+    }
+
+    function refresh(core = findTradeCore()) {
+      const next = new Set();
+      try {
+        const game = core?.state;
+        const threshold = state.settings.drinkWarningThreshold;
+        const slotsByAction = game?.actionTypeDrinkSlotsDict;
+        const inventory = game?.characterItemMap;
+        if (!game || String(game.character?.id) !== state.characterKey || game.isLoading || game.isConnecting ||
+            game.isFullDisconnected || !slotsByAction || !inventory ||
+            !Number.isSafeInteger(game.drinkSlotCount) || game.drinkSlotCount < 0 ||
+            !Number.isSafeInteger(threshold) || threshold <= 0) { apply(next); return; }
+
+        // Read only the complete native inventory, never rounded DOM counts or
+        // a market listing. An absent configured drink is an exact zero here.
+        const stocks = new Map();
+        const items = Array.isArray(inventory) ? inventory : typeof inventory.values === "function" ? inventory.values() : Object.values(inventory);
+        for (const item of items) {
+          if (item?.itemLocationHrid !== "/item_locations/inventory" || Number(item.enhancementLevel || 0) !== 0) continue;
+          const count = Number(item.count);
+          const total = (stocks.has(item.itemHrid) ? stocks.get(item.itemHrid) : 0) + count;
+          stocks.set(item.itemHrid, Number.isSafeInteger(count) && count >= 0 && Number.isSafeInteger(total) ? total : NaN);
+        }
+        const lowActions = new Set();
+        for (const action of [...skills].map(skill => `/action_types/${skill}`).concat("/action_types/combat")) {
+          const slots = slotsByAction[action];
+          if (!Array.isArray(slots)) continue;
+          const drinks = slots.slice(0, Math.min(3, game.drinkSlotCount));
+          if (drinks.some(slot => {
+            if (typeof slot?.itemHrid !== "string" || !slot.itemHrid.startsWith("/items/")) return false;
+            const count = stocks.has(slot.itemHrid) ? stocks.get(slot.itemHrid) : 0;
+            return Number.isSafeInteger(count) && count < threshold;
+          })) lowActions.add(action);
+        }
+
+        for (const nav of document.querySelectorAll('[class*="NavigationBar_nav__"]')) {
+          if (!lowActions.has(actionForNav(nav))) continue;
+          for (const label of nav.querySelectorAll('[class*="NavigationBar_label__"], [class*="NavigationBar_level__"]')) next.add(label);
+        }
+        apply(next);
+      } catch (error) {
+        apply(new Set());
+        if (!warned) console.warn("[市场伴侣] 饮品预警暂未读取", error);
+        warned = true;
+      }
+    }
+
+    refresh();
+    return { refresh };
   }
 
   function installTaskCapacityTime() {
@@ -4317,6 +4409,7 @@
   }
 
   loadState();
+  drinkWarning = installDrinkStockWarning();
   installTaskCapacityTime();
   installHouseInventoryTab();
   marketHints = installMarketHints({
@@ -4342,6 +4435,7 @@
         refreshInventoryDisplay();
         syncInventoryTools();
       }
+      drinkWarning?.refresh();
     });
   });
   observer.observe(document.body, { childList: true, characterData: true, subtree: true });
