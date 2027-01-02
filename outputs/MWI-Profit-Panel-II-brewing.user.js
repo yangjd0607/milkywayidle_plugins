@@ -2,7 +2,7 @@
 // @name           MWI Profit Panel II - 收益2（多步冲泡）
 // @name:en        MWI Profit Panel II - Profit 2 (Multi-step Brewing)
 // @namespace      http://tampermonkey.net/mwi-profit-panel-2
-// @version        20261230.0.10.122
+// @version        20270102.0.10.123
 // @description    milkywayidle游戏利润插件，在右面板添加了根据当前市场数据计算出来的收益详情，掉落记录展示了掉落详情
 // @description:en The milkywayidle game profit plugin adds profit details calculated based on current market data to the right panel, and the drop log displays drop details.
 // @author       MengLan、Q7
@@ -4403,6 +4403,18 @@ setTimeout(function(){findActionRunner();extractGameAssets();},3500);
       return entries;
     }
 
+    function getTaskHighlightStyle(result) {
+      if (!result.isInTaskList) return '';
+      // Use only actions actually executed by this plan, not the recipe's
+      // possible ancestors. Depth 1 is the final action, 2 its input, etc.
+      const taskSteps = Array.isArray(result.steps) ? result.steps.filter(step => step.isInTaskList) : null;
+      if (taskSteps && !taskSteps.length) return '';
+      const depth = taskSteps ? Math.min(...taskSteps.map(step => step.depth)) : 1;
+      if (!Number.isFinite(depth) || depth < 1) return '';
+      const alpha = Math.pow(0.65, depth - 1);
+      return `outline: 2px solid rgba(255, 202, 40, ${alpha}); outline-offset: -2px; box-shadow: 0 0 6px rgba(255, 202, 40, ${0.7 * alpha});`;
+    }
+
     function markBestBrewingPlans(entries) {
       const groups = new Map();
       for (const entry of entries) {
@@ -5640,8 +5652,9 @@ setTimeout(function(){findActionRunner();extractGameAssets();},3500);
               const stepBadgeText = isAuto ? result.recommendationType === 'single_step' ? globals.isZHInGameSetting ? '优·买' : 'Opt·1S' : `${globals.isZHInGameSetting ? '优' : '★'}·${result.actualStepCount}${globals.isZHInGameSetting ? '步' : 'S'}` : `${result.actualStepCount}${globals.isZHInGameSetting ? '步' : 'S'}`;
               const badgeBg = isAuto ? result.recommendationType === 'single_step' ? 'rgba(211, 84, 0, 0.92)' : 'rgba(27, 127, 58, 0.92)' : 'rgba(0, 123, 167, 0.9)';
               const outlineColor = isAuto ? 'rgba(85, 239, 196, 0.7)' : 'rgba(129, 236, 236, 0.55)';
+              const taskBorderStyle = getTaskHighlightStyle(result);
               const stepBadgeHtml = `<div class="mwi-profit2-multistep-badge" style="position: absolute; bottom: 2px; left: 2px; padding: 0 3px; border-radius: 3px; background: ${badgeBg}; color: #e0f7fa; font-size: 9px; font-weight: bold; line-height: 13px; z-index: 3; pointer-events: none; text-shadow: none; box-shadow: 0 0 2px rgba(0,0,0,0.8);">${stepBadgeText}</div>`;
-              const actionHtml = `<div class="Item_itemContainer__x7kH1" style="position: relative;"><div><div class="Item_item__2De2O Item_clickable__3viV6 MWIProfit2-item" style="${result.allLevelsMet ? "" : "background-color: var(--color-midnight-800);"} outline: 1px solid ${outlineColor}; outline-offset: -1px;" data-mwi-profit2-key="${safeKey}"><div class="Item_iconContainer__5z7j4"><svg role="img" aria-label="${escapeHtml(result.actionNames)}" class="Icon_icon__2LtL_" width="100%" height="100%"><use data-mwi-profit2-icon="1" href="${actionIconHref}"></use></svg></div>${stepBadgeHtml}<div class="mwi-profit2-text" style="z-index: 2; position: absolute; top: 2px; left: 2px; text-align: left; color: ${result.marketUnavailableReason && displayMode === 'profit' ? '#b0b7c3' : textColor}; text-shadow: 1px 1px 2px black, 0 0 1em black;">${mainDisplayText}</div><div class="Item_count__1HVvv">${profit2CardMargin(result)}</div></div></div></div>`;
+              const actionHtml = `<div class="Item_itemContainer__x7kH1" style="position: relative;"><div><div class="Item_item__2De2O Item_clickable__3viV6 MWIProfit2-item" style="${result.allLevelsMet ? "" : "background-color: var(--color-midnight-800);"} ${taskBorderStyle || `outline: 1px solid ${outlineColor}; outline-offset: -1px;`}" data-mwi-profit2-key="${safeKey}"><div class="Item_iconContainer__5z7j4"><svg role="img" aria-label="${escapeHtml(result.actionNames)}" class="Icon_icon__2LtL_" width="100%" height="100%"><use data-mwi-profit2-icon="1" href="${actionIconHref}"></use></svg></div>${stepBadgeHtml}<div class="mwi-profit2-text" style="z-index: 2; position: absolute; top: 2px; left: 2px; text-align: left; color: ${result.marketUnavailableReason && displayMode === 'profit' ? '#b0b7c3' : textColor}; text-shadow: 1px 1px 2px black, 0 0 1em black;">${mainDisplayText}</div><div class="Item_count__1HVvv">${profit2CardMargin(result)}</div></div></div></div>`;
               msCards.push({
                 profitPerHour: result.marketUnavailableReason ? -Infinity : result.profitPerHour,
                 expPerHour: result.expPerHour || 0,
@@ -5723,7 +5736,7 @@ setTimeout(function(){findActionRunner();extractGameAssets();},3500);
             } else {
               mainDisplayText = result.marketUnavailableLabel || formatNumber(result.profitPerDay);
             }
-            const taskBorderStyle = result.isInTaskList ? "outline: 2px solid #ffca28; outline-offset: -2px; box-shadow: 0 0 6px rgba(255, 202, 40, 0.7);" : "";
+            const taskBorderStyle = getTaskHighlightStyle(result);
             const autoBrewingBadge = result.stepCount > 1 ? `<div class="mwi-profit2-brewing-step-badge" style="position:absolute; bottom:2px; left:2px; z-index:3; ${BREWING_ACCENT_STYLE} font-size:14px; line-height:16px; font-weight:bold; pointer-events:none;">${result.stepCount}</div>` : '';
             const profitMarginStyle = result.isBestBrewingPlan ? ' style="color: #ffd700;"' : '';
             const catalystIcon = result.catalystIcon || action.catalystIcon;
