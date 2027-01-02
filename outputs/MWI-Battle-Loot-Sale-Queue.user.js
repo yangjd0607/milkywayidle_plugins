@@ -1,9 +1,9 @@
 // ==UserScript==
 // @name         市场伴侣
 // @namespace    https://github.com/yangjd0607/milkywayidle_plugins/battle-loot-sale
-// @version      20270102.0.10.38
+// @version      20270102.0.10.39
 // @author       NoTimeee
-// @description  战利品智能出售、批量开箱与仓库出售、市场价格提示、库存房屋标签、任务满额时间及饮品库存预警。
+// @description  战利品智能出售、批量开箱与仓库出售、市场价格提示、库存房屋标签、任务满额时间、饮品库存预警及卷轴到期时间。
 // @license      MIT
 // @match        https://www.milkywayidlecn.com/game*
 // @match        https://www.milkywayidle.com/game*
@@ -65,7 +65,7 @@
   "use strict";
 
   if (launcherId) document.getElementById(launcherId)?.setAttribute("data-started", "true");
-  const VERSION = "20270102.0.10.38";
+  const VERSION = "20270102.0.10.39";
   const INSTANCE_ATTRIBUTE = "data-mwi-battle-loot-smart-sale";
   if (document.documentElement.hasAttribute(INSTANCE_ATTRIBUTE)) return;
   document.documentElement.setAttribute(INSTANCE_ATTRIBUTE, VERSION);
@@ -132,6 +132,7 @@
   let marketData = null;
   let marketHints = null;
   let drinkWarning = null;
+  let scrollExpiry = null;
   let marketVisibilityObserver = null;
   let observedMarketContainers = [];
   let saleMarketSession = false;
@@ -1803,7 +1804,10 @@
   function collectionMessage(event, connection) {
     let data;
     try { data = typeof event.data === "string" ? JSON.parse(event.data) : event.data; } catch (_) { return; }
-    if (connection === collectionConnection) drinkWarning?.onMessage(data, connection);
+    if (connection === collectionConnection) {
+      drinkWarning?.onMessage(data, connection);
+      scrollExpiry?.onMessage(data);
+    }
     if (data?.type !== "loot_log_updated") return;
     const core = findTradeCore();
     // The listener owns its connection. Event.currentTarget may be wrapped by
@@ -3410,6 +3414,164 @@
     return { refresh: () => schedule(true), sync, onMessage };
   }
 
+  function installScrollExpiry() {
+    const TOOLTIP = '[class*="PersonalBuffs_personalBuffsTooltip__"]';
+    const MENU = '[class*="Item_actionMenu__"]';
+    const SCOPE = `${TOOLTIP}, ${MENU}`;
+    const LINE_CLASS = "mwi-companion-scroll-expiry";
+    const SCROLL_MS = 30 * 60 * 1000;
+    const watched = new Map();
+    let scheduled = false;
+    let minuteTimer = 0;
+
+    function currentFiber(node) {
+      const fiber = findReactFiber(node);
+      let root = fiber;
+      while (root?.return) root = root.return;
+      return root?.stateNode?.current && root.stateNode.current !== root ? fiber?.alternate || fiber : fiber;
+    }
+
+    function timestamp(value) {
+      if (value == null || value === "") return NaN;
+      return new Date(value).getTime();
+    }
+
+    function dateText(value) {
+      const date = new Date(value);
+      const pad = n => String(n).padStart(2, "0");
+      return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+    }
+
+    function setLine(host, message, expiry) {
+      let line = [...host.children].find(node => node.classList.contains(LINE_CLASS));
+      if (!message) { line?.remove(); return; }
+      if (!line) {
+        line = document.createElement("div");
+        line.className = LINE_CLASS;
+        line.style.cssText = "font-size:.85em;line-height:1.4;margin-top:4px;overflow-wrap:anywhere;color:var(--color-neutral-100,#eee)";
+        host.appendChild(line);
+      }
+      if (line.textContent !== message) line.textContent = message;
+      const title = Number.isFinite(expiry) ? new Date(expiry).toLocaleString("zh-CN", { hour12: false }) : "";
+      if (line.title !== title) line.title = title;
+    }
+
+    function nativeExpiry(duration) {
+      // The native countdown renders a text node. Read its exact expireTime,
+      // rather than reconstructing a timestamp from the rounded countdown.
+      const root = currentFiber(duration);
+      const stack = root ? [root] : [];
+      for (let visited = 0; stack.length && visited < 120; visited++) {
+        const fiber = stack.pop();
+        const value = timestamp(fiber.stateNode?.props?.expireTime ?? fiber.memoizedProps?.expireTime);
+        if (Number.isFinite(value)) return value;
+        for (let child = fiber.child; child; child = child.sibling) stack.push(child);
+      }
+      return NaN;
+    }
+
+    function nativeItem(menu) {
+      for (let fiber = currentFiber(menu), depth = 0; fiber && depth < 80; fiber = fiber.return, depth++) {
+        const item = fiber.stateNode;
+        if (item?.props?.itemHrid && typeof item.props.openLootHandler === "function" &&
+            item.state?.isActionMenuOpen === true && Object.prototype.hasOwnProperty.call(item.state, "actionAmount")) return item;
+      }
+      return null;
+    }
+
+    function refresh() {
+      scheduled = false;
+      clearTimeout(minuteTimer);
+      minuteTimer = 0;
+      const surfaces = new Set(document.querySelectorAll(SCOPE));
+      for (const [surface, observer] of watched) {
+        if (!surfaces.has(surface)) { observer.disconnect(); watched.delete(surface); }
+      }
+      let needsClock = false;
+      for (const surface of surfaces) {
+        if (!watched.has(surface)) {
+          const observer = new MutationObserver(records => {
+            if (records.some(record => {
+              const target = record.target.nodeType === 1 ? record.target : record.target.parentElement;
+              if (target?.closest(`.${LINE_CLASS}`)) return false;
+              return record.type !== "childList" || [...record.addedNodes, ...record.removedNodes]
+                .some(node => node.nodeType !== 1 || !node.classList.contains(LINE_CLASS));
+            })) schedule();
+          });
+          observer.observe(surface, { childList: true, characterData: true, subtree: true });
+          watched.set(surface, observer);
+        }
+        if (surface.matches(TOOLTIP)) {
+          for (const row of surface.querySelectorAll('[class*="PersonalBuffs_buffItem__"]')) {
+            const expiry = nativeExpiry(row.querySelector('[class*="PersonalBuffs_buffDuration__"]'));
+            setLine(row, Number.isFinite(expiry) ? `到期时间：${dateText(expiry)}` : "", expiry);
+          }
+          continue;
+        }
+        const item = nativeItem(surface);
+        const core = findTradeCore();
+        const detail = (core?.state?.itemDetailDict || getInitData()?.itemDetailMap)?.[item?.props?.itemHrid];
+        const buffHrid = detail?.scrollDetail?.personalBuffTypeHrid;
+        const host = surface.querySelector('[class*="Item_itemInfo__"]');
+        if (!host) continue;
+        if (!buffHrid) { setLine(host, ""); continue; }
+        const input = surface.querySelector('[class*="Item_amountInputContainer__"] input');
+        const quantity = Number(input ? input.value : item.state.actionAmount);
+        const count = Number(item.props.count);
+        if (!Number.isSafeInteger(quantity) || quantity < 1 || !Number.isFinite(count) || quantity > count) {
+          setLine(host, "预计到期时间：请选择有效数量");
+          continue;
+        }
+        const buffs = core?.state?.characterBuffs;
+        if (!Array.isArray(buffs)) { setLine(host, "预计到期时间：等待增益数据"); continue; }
+        const now = Date.now();
+        let base = now;
+        let unknown = false;
+        for (const buff of buffs) {
+          if (buff?.hrid !== buffHrid) continue;
+          const expiry = timestamp(buff.expiresAt);
+          if (!Number.isFinite(expiry)) unknown = true;
+          else base = Math.max(base, expiry);
+        }
+        const expiry = base + quantity * SCROLL_MS;
+        if (unknown || !Number.isFinite(new Date(expiry).getTime())) {
+          setLine(host, "预计到期时间：当前增益到期时间未确认");
+          continue;
+        }
+        setLine(host, `预计到期时间：${dateText(expiry)}`, expiry);
+        needsClock = true;
+      }
+      // Only an open scroll menu needs a clock, at the displayed minute precision.
+      if (needsClock && document.visibilityState === "visible") minuteTimer = setTimeout(schedule, 60000 - Date.now() % 60000 + 20);
+    }
+
+    function schedule() {
+      if (scheduled) return;
+      scheduled = true;
+      requestAnimationFrame(refresh);
+    }
+
+    const discovery = new MutationObserver(records => {
+      if (records.some(record => {
+        const target = record.target.nodeType === 1 ? record.target : record.target.parentElement;
+        if (target?.closest(SCOPE)) return false;
+        return [...record.addedNodes, ...record.removedNodes].some(node =>
+          node.nodeType === 1 && (node.matches(SCOPE) || node.querySelector(SCOPE)));
+      })) schedule();
+    });
+    discovery.observe(document.body, { childList: true, subtree: true });
+    for (const type of ["input", "change", "click"]) {
+      document.addEventListener(type, event => {
+        if (event.target instanceof Element && event.target.closest(MENU)) schedule();
+      }, true);
+    }
+    document.addEventListener("visibilitychange", schedule);
+    schedule();
+    return { onMessage(data) {
+      if (watched.size && (["personal_buffs_updated", "init_character_data", "items_updated"].includes(data?.type) || data?.endCharacterItems)) schedule();
+    } };
+  }
+
   function installTaskCapacityTime() {
     const PANEL_SELECTOR = '[class*="TasksPanel_tasksPanel__"]';
     const TABS_SELECTOR = '[class*="TasksPanel_tabsComponentContainer__"]';
@@ -4504,6 +4666,7 @@
 
   loadState();
   drinkWarning = installDrinkStockWarning();
+  scrollExpiry = installScrollExpiry();
   installTaskCapacityTime();
   installHouseInventoryTab();
   marketHints = installMarketHints({
