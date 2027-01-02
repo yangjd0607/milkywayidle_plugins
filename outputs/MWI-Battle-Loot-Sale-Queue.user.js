@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         市场伴侣
 // @namespace    https://github.com/yangjd0607/milkywayidle_plugins/battle-loot-sale
-// @version      20270101.0.10.35
+// @version      20270102.0.10.36
 // @author       NoTimeee
 // @description  战利品智能出售、批量开箱与仓库出售、市场价格提示、库存房屋标签及任务满额时间。
 // @license      MIT
@@ -65,7 +65,7 @@
   "use strict";
 
   if (launcherId) document.getElementById(launcherId)?.setAttribute("data-started", "true");
-  const VERSION = "20270101.0.10.35";
+  const VERSION = "20270102.0.10.36";
   const INSTANCE_ATTRIBUTE = "data-mwi-battle-loot-smart-sale";
   if (document.documentElement.hasAttribute(INSTANCE_ATTRIBUTE)) return;
   document.documentElement.setAttribute(INSTANCE_ATTRIBUTE, VERSION);
@@ -1613,6 +1613,13 @@
   }
 
   async function openMarketplace(item) {
+    const core = findTradeCore();
+    if (typeof core?.handleGoToMarketplace === "function" && String(core.state?.character?.id) === state.characterKey) {
+      try {
+        core.handleGoToMarketplace(item.itemHrid, Number(item.enhancementLevel) || 0);
+        return true;
+      } catch (error) { console.warn("[市场伴侣] 原生市场导航失败", error); }
+    }
     const api = await waitForShoppingApi(2500);
     if (api) {
       try {
@@ -2736,7 +2743,7 @@
       row?.actualCoins != null ? `实收 ${row.actualCoins.toLocaleString("zh-CN")}`
         : row?.estimatedNet != null ? `全部成交后预计税后 ${row.estimatedNet.toLocaleString("zh-CN")}` : "",
       row?.askPrice != null ? `当前显示：左一 ${row.askPrice.toLocaleString("zh-CN")} × ${row.askQuantity.toLocaleString("zh-CN")}；右一 ${row.bidPrice == null ? "无买单" : `${row.bidPrice.toLocaleString("zh-CN")} × ${row.bidQuantity.toLocaleString("zh-CN")}`}` : "",
-      row?.reason || (state.keepKeys.has(key) ? "已锁定" : "点击勾选；点击上架后读取报价")].join("\n");
+      row?.reason || (state.keepKeys.has(key) ? "已锁定" : "点击勾选；右键查看市场；点击上架后读取报价")].join("\n");
     return `<div class="mwi-sale-icon-tile" role="group" tabindex="${selectable ? -1 : 0}" aria-label="${escapeHtml(item.name)}" data-tile-key="${escapeHtml(key)}" data-tile-index="${index}" data-selected="${!!selected}" data-locked="${locked}" data-status="${row?.status || "idle"}" data-current="${getCurrent() && itemKey(getCurrent()) === key}" title="${escapeHtml(title)}">
       <label class="mwi-sale-tile-hit">${iconMarkup(item)}<input type="checkbox" ${row ? `data-row="${index}"` : `data-select-key="${escapeHtml(key)}"`} aria-label="选择 ${escapeHtml(item.name)}" ${selected ? "checked" : ""} ${selectable ? "" : "disabled"}>
       <span class="mwi-sale-tile-check" aria-hidden="true">${selected ? "✓" : ""}</span></label>
@@ -2759,6 +2766,24 @@
       };
       tile.addEventListener("click", chooseCurrent);
       tile.addEventListener("focusin", chooseCurrent);
+      if (!inBatch && tile.dataset.locked !== "true") {
+        tile.addEventListener("contextmenu", async event => {
+          if (state.busy) return;
+          const key = tile.dataset.tileKey;
+          const item = state.queue.find(candidate => itemKey(candidate) === key);
+          if (!item || state.keepKeys.has(key) || !hasVisibleStock(item, getInventoryCounts())) return;
+          event.preventDefault();
+          event.stopPropagation();
+          const characterKey = state.characterKey;
+          try {
+            // Navigate only; do not toggle selection or start a sale session.
+            const opened = await openMarketplace(item);
+            if (!opened && state.characterKey === characterKey) setMessage(`无法打开：${item.name}，请先手动进入市场。`, 3500);
+          } catch (error) {
+            if (state.characterKey === characterKey) setMessage(`打开市场失败：${error.message}`, 3500);
+          }
+        });
+      }
     });
     root.querySelectorAll(inBatch ? "input[data-row]" : "input[data-select-key]").forEach((input) => input.addEventListener("change", () => {
       const item = inBatch ? batch.rows[Number(input.dataset.row)] : state.queue.find((candidate) => itemKey(candidate) === input.dataset.selectKey);
