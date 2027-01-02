@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         市场伴侣
 // @namespace    https://github.com/yangjd0607/milkywayidle_plugins/battle-loot-sale
-// @version      20270102.0.10.40
+// @version      20270103.0.10.41
 // @author       NoTimeee
 // @description  战利品智能出售、批量开箱与仓库出售、市场价格提示、库存房屋标签、任务满额时间、饮品库存预警及卷轴到期时间。
 // @license      MIT
@@ -65,7 +65,7 @@
   "use strict";
 
   if (launcherId) document.getElementById(launcherId)?.setAttribute("data-started", "true");
-  const VERSION = "20270102.0.10.40";
+  const VERSION = "20270103.0.10.41";
   const INSTANCE_ATTRIBUTE = "data-mwi-battle-loot-smart-sale";
   if (document.documentElement.hasAttribute(INSTANCE_ATTRIBUTE)) return;
   document.documentElement.setAttribute(INSTANCE_ATTRIBUTE, VERSION);
@@ -1756,7 +1756,7 @@
       if (node.textContent !== value) node.textContent = value;
     }
     const runtime = document.querySelector(`#${ROOT_ID} [data-runtime-status]`);
-    const source = `v${VERSION} · ${executionSource} · ${coreReadSource} · 累计来源 ${location.hostname} 原生游戏连接`;
+    const source = `v${VERSION} · ${executionSource} · ${coreReadSource} · 累计来源 ${location.hostname} 原生游戏连接 · 卷轴时间：${scrollExpiry?.status() || "初始化中"}`;
     if (runtime && runtime.textContent !== source) runtime.textContent = source;
     syncBattleAddButton();
     syncListingAction();
@@ -2974,7 +2974,7 @@
       <label title="已配置饮品库存低于此值时，技能名称和等级标红；0为关闭">饮品预警 <input type="number" data-setting="drinkWarningThreshold" min="0" step="1" value="${state.settings.drinkWarningThreshold}" ${working ? "disabled" : ""}></label></div>
       <div class="mwi-sale-batch-note">成交区间自动识别：有有效上下限时使用，没有时按盘口判断。${document.getElementById("mwi-market-tier-style") ? "检测到旧市场提示脚本：请停用旧脚本并刷新，再使用内置提示。" : ""}</div>
       <div class="mwi-sale-batch-note">最优价高于右一直接挂单；等于右一时，左一总量≥右一总量×${state.settings.ratioPercent}% 才挂右一，否则左一排队。</div>
-      <div class="mwi-sale-batch-note" data-runtime-status>${escapeHtml(`v${VERSION} · ${executionSource} · ${coreReadSource}`)}</div>
+      <div class="mwi-sale-batch-note" data-runtime-status>${escapeHtml(`v${VERSION} · ${executionSource} · ${coreReadSource} · 卷轴时间：${scrollExpiry?.status() || "初始化中"}`)}</div>
       <div class="mwi-sale-batch-note">${valuation ? `按已查价物品的买一估算库存税后 ${formatCoins(valuation.stockTotal)}；${valuation.unpriced} 项未计价，${valuation.unknownStock} 项库存未读。` : "点击上架查价后显示参考估值。"} 默认按已查价物品库存估值降序排列，未查价项置后；提交前会重新核对订单簿。</div></details>
       <div class="mwi-sale-msg" role="status">${escapeHtml(state.message || state.collectionError)}</div></div>` : ""}`;
     root.querySelectorAll("[data-action]").forEach((button) => button.addEventListener("click", () => {
@@ -3213,6 +3213,7 @@
       }
       const core = syncCollectionConnection();
       drinkWarning?.sync(core);
+      scrollExpiry?.sync(core);
       let changed = false;
       if (core && state.settings.autoCollect && !collection.pending
         && Date.now() >= Math.max(collection.nextReadAt, collection.lastRequestAt + 5000)
@@ -3415,38 +3416,24 @@
   }
 
   function installScrollExpiry() {
-    const TOOLTIP = '[class*="PersonalBuffs_personalBuffsTooltip__"]';
-    const MENU = '[class*="Item_actionMenu__"]';
-    const SCOPE = `${TOOLTIP}, ${MENU}`;
     const LINE_CLASS = "mwi-companion-scroll-expiry";
     const SCROLL_MS = 30 * 60 * 1000;
-    const watched = new Map();
+    const patchedBuffs = new WeakSet();
+    const patchedItems = new WeakSet();
+    const menuRefs = new WeakMap();
+    const openMenus = new Map();
+    let source = null;
+    let connection = null;
+    let character = null;
+    let buffReady = false;
+    let lastError = "";
     let scheduled = false;
-    let minuteTimer = 0;
-
-    function hostProps(node) {
-      node = node?.wrappedJSObject || node;
-      if (!node) return null;
-      const key = Object.getOwnPropertyNames(node).find(name => name.startsWith("__reactProps$") || name.startsWith("__reactEventHandlers$"));
-      return key ? node[key] : findReactFiber(node)?.memoizedProps;
-    }
-
-    function inElements(tree, read) {
-      const queue = [tree];
-      for (let i = 0; i < queue.length && i < 160; i++) {
-        const element = queue[i];
-        if (Array.isArray(element)) { queue.push(...element); continue; }
-        if (!element || typeof element !== "object") continue;
-        const result = read(element);
-        if (result != null) return result;
-        if (element.props) queue.push(element.props.children);
-      }
-      return null;
-    }
+    let needsDiscovery = false;
+    let clock = 0;
+    let retries = 0;
 
     function timestamp(value) {
-      if (value == null || value === "") return NaN;
-      return new Date(value).getTime();
+      return value == null || value === "" ? NaN : new Date(value).getTime();
     }
 
     function dateText(value) {
@@ -3455,157 +3442,208 @@
       return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
     }
 
-    function setLine(host, message, expiry, before = null) {
-      let line = [...host.children].find(node => node.classList.contains(LINE_CLASS));
-      if (!message) { line?.remove(); return; }
-      if (!line) {
-        line = document.createElement("div");
-        line.className = LINE_CLASS;
-        line.style.cssText = "font-size:.85em;line-height:1.4;margin-top:4px;max-width:100%;overflow-wrap:anywhere;color:inherit";
-        host.insertBefore(line, before);
-      }
-      if (line.textContent !== message) line.textContent = message;
-      const title = Number.isFinite(expiry) ? new Date(expiry).toLocaleString("zh-CN", { hour12: false }) : "";
-      if (line.title !== title) line.title = title;
+    function line(template, message, expiry, ref = null) {
+      // Clone the native React element format (including its renderer symbol).
+      // Only this private display node is added; native controls stay intact.
+      return { ...template, type: "div", key: LINE_CLASS, ref,
+        props: { className: LINE_CLASS,
+          style: { fontSize: ".85em", lineHeight: 1.4, marginTop: 4, maxWidth: "100%", overflowWrap: "anywhere", color: "inherit" },
+          title: Number.isFinite(expiry) ? new Date(expiry).toLocaleString("zh-CN", { hour12: false }) : "",
+          children: message } };
     }
 
-    function nativeExpiry(duration) {
-      // The native countdown renders a text node. Read its exact expireTime,
-      // rather than reconstructing a timestamp from the rounded countdown.
-      const props = hostProps(duration);
-      const direct = inElements(props?.children, element => {
-        const expiry = timestamp(element.props?.expireTime);
-        return Number.isFinite(expiry) ? expiry : null;
-      });
-      if (direct != null) return direct;
-      const root = findReactFiber(duration);
-      const stack = root ? [root] : [];
-      for (let visited = 0; stack.length && visited < 120; visited++) {
-        const fiber = stack.pop();
-        const value = timestamp(fiber.stateNode?.props?.expireTime ?? fiber.memoizedProps?.expireTime);
+    function findExpiry(tree) {
+      const queue = [tree];
+      for (let i = 0; i < queue.length && i < 160; i++) {
+        const element = queue[i];
+        if (Array.isArray(element)) { queue.push(...element); continue; }
+        if (!element?.props) continue;
+        const value = timestamp(element.props.expireTime);
         if (Number.isFinite(value)) return value;
-        for (let child = fiber.child; child; child = child.sibling) stack.push(child);
+        queue.push(element.props.children);
       }
       return NaN;
     }
 
-    function nativeItem(menu) {
-      const accepts = item => typeof item?.props?.itemHrid === "string" &&
-        Number.isFinite(Number(item.props.count)) && item.state?.isActionMenuOpen === true;
-      // Portaled content can be owned by a different render branch. React's
-      // native menu elements retain their creator even when return paths differ.
-      const owner = inElements(hostProps(menu)?.children, element => {
-        const item = element._owner?.stateNode;
-        return accepts(item) ? item : null;
+    function withBuffTimes(element) {
+      if (Array.isArray(element)) return element.map(withBuffTimes);
+      if (!element?.props) return element;
+      const children = element.props.children;
+      if (String(element.props.className || "").includes("PersonalBuffs_buffItem__")) {
+        const expiry = findExpiry(children);
+        if (!Number.isFinite(expiry)) return element;
+        return { ...element, props: { ...element.props,
+          children: [children, line(element, `到期时间：${dateText(expiry)}`, expiry)] } };
+      }
+      return children == null ? element : { ...element, props: { ...element.props, children: withBuffTimes(children) } };
+    }
+
+    function preview(item) {
+      const core = findTradeCore();
+      const detail = (core?.state?.itemDetailDict || getInitData()?.itemDetailMap)?.[item.props.itemHrid];
+      const hrid = detail?.scrollDetail?.personalBuffTypeHrid;
+      if (!hrid) return null;
+      const quantity = Number(item.state.actionAmount);
+      if (!Number.isSafeInteger(quantity) || quantity < 1 || quantity > Number(item.props.count)) {
+        return { message: "预计到期时间：请选择有效数量" };
+      }
+      const buffs = core?.state?.characterBuffs;
+      if (core?.state?.isLoading || !Array.isArray(buffs)) return { message: "预计到期时间：等待增益数据" };
+      let base = Date.now();
+      for (const buff of buffs) {
+        if (buff?.hrid !== hrid) continue;
+        const expiry = timestamp(buff.expiresAt);
+        if (!Number.isFinite(expiry)) return { message: "预计到期时间：当前增益到期时间未确认" };
+        base = Math.max(base, expiry);
+      }
+      const expiry = base + quantity * SCROLL_MS;
+      return Number.isFinite(new Date(expiry).getTime())
+        ? { message: `预计到期时间：${dateText(expiry)}`, expiry }
+        : { message: "预计到期时间：数量过大" };
+    }
+
+    function updateClock() {
+      clearTimeout(clock);
+      clock = 0;
+      if (openMenus.size && document.visibilityState === "visible") {
+        clock = setTimeout(() => schedule(false), 60000 - Date.now() % 60000 + 20);
+      }
+    }
+
+    function refFor(item) {
+      if (!menuRefs.has(item)) menuRefs.set(item, node => {
+        if (node) openMenus.set(item, node);
+        else openMenus.delete(item);
+        updateClock();
       });
-      if (owner) return owner;
-      for (let fiber = findReactFiber(menu), depth = 0; fiber && depth < 80; fiber = fiber.return, depth++) {
+      return menuRefs.get(item);
+    }
+
+    function report(error) {
+      const message = String(error?.message || error);
+      if (message !== lastError) console.warn("[MWI Companion Scroll]", error);
+      lastError = message;
+    }
+
+    function isBuffInstance(instance) {
+      return typeof instance?.renderTooltipContent === "function" && Array.isArray(instance.props?.characterBuffs);
+    }
+
+    function isItemInstance(instance) {
+      return typeof instance?.renderActionMenu === "function" && typeof instance.props?.itemHrid === "string" &&
+        instance.state && Object.prototype.hasOwnProperty.call(instance.state, "actionAmount");
+    }
+
+    function patchBuff(instance) {
+      buffReady = true;
+      if (patchedBuffs.has(instance)) return;
+      const original = instance.renderTooltipContent;
+      instance.renderTooltipContent = function (...args) {
+        const tree = original.apply(this, args);
+        try { return withBuffTimes(tree); }
+        catch (error) { report(error); return tree; }
+      };
+      patchedBuffs.add(instance);
+      // Refresh the callback passed to the native tooltip before it is opened.
+      instance.forceUpdate();
+    }
+
+    function patchItem(instance) {
+      if (patchedItems.has(instance)) return;
+      const original = instance.renderActionMenu;
+      instance.renderActionMenu = function (...args) {
+        const tree = original.apply(this, args);
+        if (!tree?.props) return tree;
+        try {
+          const result = preview(this);
+          if (!result) return tree;
+          const children = Array.isArray(tree.props.children) ? [...tree.props.children] : [tree.props.children];
+          const index = children.findIndex(child => String(child?.props?.className || "").includes("Item_amountInputContainer__"));
+          children.splice(index >= 0 ? index : 1, 0, line(tree, result.message, result.expiry, refFor(this)));
+          return { ...tree, props: { ...tree.props, children } };
+        } catch (error) { report(error); return tree; }
+      };
+      patchedItems.add(instance);
+      if (instance.state.isActionMenuOpen) instance.forceUpdate();
+    }
+
+    function instanceAt(node, accepts) {
+      for (let fiber = findReactFiber(node), depth = 0; fiber && depth < 80; fiber = fiber.return, depth++) {
         if (accepts(fiber.stateNode)) return fiber.stateNode;
       }
-      const candidates = new Set();
-      for (const selected of document.querySelectorAll('[class*="Item_item__"][class*="Item_selected__"]')) {
-        for (let fiber = findReactFiber(selected), depth = 0; fiber && depth < 25; fiber = fiber.return, depth++) {
-          if (accepts(fiber.stateNode)) { candidates.add(fiber.stateNode); break; }
-        }
-      }
-      if (candidates.size === 1) return [...candidates][0];
       return null;
     }
 
-    function refresh() {
-      scheduled = false;
-      clearTimeout(minuteTimer);
-      minuteTimer = 0;
-      const surfaces = new Set(document.querySelectorAll(SCOPE));
-      for (const [surface, observer] of watched) {
-        if (!surfaces.has(surface)) { observer.disconnect(); watched.delete(surface); }
+    function discover() {
+      findTradeCore(); // Refresh the existing current-root route, without a request.
+      const queue = coreRoot?.current ? [coreRoot.current] : [];
+      for (let i = 0; i < queue.length && i < 5000; i++) {
+        const fiber = queue[i];
+        const instance = fiber.stateNode;
+        if (isBuffInstance(instance)) patchBuff(instance);
+        if (isItemInstance(instance) && instance.state.isActionMenuOpen) patchItem(instance);
+        for (let child = fiber.child; child && queue.length < 5000; child = child.sibling) queue.push(child);
       }
-      let needsClock = false;
-      for (const surface of surfaces) {
-        if (!watched.has(surface)) {
-          const observer = new MutationObserver(records => {
-            if (records.some(record => {
-              const target = record.target.nodeType === 1 ? record.target : record.target.parentElement;
-              if (target?.closest(`.${LINE_CLASS}`)) return false;
-              return record.type !== "childList" || [...record.addedNodes, ...record.removedNodes]
-                .some(node => node.nodeType !== 1 || !node.classList.contains(LINE_CLASS));
-            })) schedule();
-          });
-          observer.observe(surface, { childList: true, characterData: true, subtree: true });
-          watched.set(surface, observer);
-        }
-        if (surface.matches(TOOLTIP)) {
-          for (const row of surface.querySelectorAll('[class*="PersonalBuffs_buffItem__"]')) {
-            const expiry = nativeExpiry(row.querySelector('[class*="PersonalBuffs_buffDuration__"]'));
-            setLine(row, Number.isFinite(expiry) ? `到期时间：${dateText(expiry)}` : "", expiry);
-          }
-          continue;
-        }
-        const item = nativeItem(surface);
-        const core = findTradeCore();
-        const detail = (core?.state?.itemDetailDict || getInitData()?.itemDetailMap)?.[item?.props?.itemHrid];
-        const buffHrid = detail?.scrollDetail?.personalBuffTypeHrid;
-        const host = surface;
-        const before = surface.querySelector('[class*="Item_amountInputContainer__"]');
-        // Keep our block outside native itemInfo's inline/text-only content.
-        if (!buffHrid) { setLine(host, ""); continue; }
-        const input = surface.querySelector('[class*="Item_amountInputContainer__"] input');
-        const quantity = Number(input ? input.value : item.state.actionAmount);
-        const count = Number(item.props.count);
-        if (!Number.isSafeInteger(quantity) || quantity < 1 || !Number.isFinite(count) || quantity > count) {
-          setLine(host, "预计到期时间：请选择有效数量", NaN, before);
-          continue;
-        }
-        const buffs = core?.state?.characterBuffs;
-        if (!Array.isArray(buffs)) { setLine(host, "预计到期时间：等待增益数据", NaN, before); continue; }
-        const now = Date.now();
-        let base = now;
-        let unknown = false;
-        for (const buff of buffs) {
-          if (buff?.hrid !== buffHrid) continue;
-          const expiry = timestamp(buff.expiresAt);
-          if (!Number.isFinite(expiry)) unknown = true;
-          else base = Math.max(base, expiry);
-        }
-        const expiry = base + quantity * SCROLL_MS;
-        if (unknown || !Number.isFinite(new Date(expiry).getTime())) {
-          setLine(host, "预计到期时间：当前增益到期时间未确认", NaN, before);
-          continue;
-        }
-        setLine(host, `预计到期时间：${dateText(expiry)}`, expiry, before);
-        needsClock = true;
-      }
-      // Only an open scroll menu needs a clock, at the displayed minute precision.
-      if (needsClock && document.visibilityState === "visible") minuteTimer = setTimeout(schedule, 60000 - Date.now() % 60000 + 20);
+      if (!buffReady && retries++ < 5) setTimeout(() => schedule(true), 1000);
     }
 
-    function schedule() {
+    function schedule(discovery) {
+      needsDiscovery ||= discovery;
       if (scheduled) return;
       scheduled = true;
-      requestAnimationFrame(refresh);
+      requestAnimationFrame(() => {
+        scheduled = false;
+        const discoverNow = needsDiscovery;
+        needsDiscovery = false;
+        try {
+          if (discoverNow) discover();
+          for (const [item, node] of openMenus) {
+            if (!node.isConnected || !item.state.isActionMenuOpen) openMenus.delete(item);
+            else item.forceUpdate();
+          }
+          updateClock();
+        } catch (error) { report(error); }
+      });
     }
 
-    const discovery = new MutationObserver(records => {
-      if (records.some(record => {
-        const target = record.target.nodeType === 1 ? record.target : record.target.parentElement;
-        if (record.type === "attributes") return target?.matches(SCOPE) && !watched.has(target);
-        if (target?.closest(SCOPE)) return false;
-        return [...record.addedNodes, ...record.removedNodes].some(node =>
-          node.nodeType === 1 && (node.matches(SCOPE) || node.querySelector(SCOPE)));
-      })) schedule();
-    });
-    discovery.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
-    for (const type of ["input", "change", "click", "pointerover", "touchstart"]) {
+    for (const type of ["pointerdown", "click", "contextmenu", "touchstart", "pointerover", "focusin"]) {
       document.addEventListener(type, event => {
-        if (event.target instanceof Element && event.target.closest(`${SCOPE}, [class*="PersonalBuffs_personalBuffs__"], [class*="Item_item__"]`)) schedule();
+        if (!(event.target instanceof Element)) return;
+        const node = event.target.closest(ITEM_SELECTOR);
+        if (node) {
+          const item = instanceAt(node, isItemInstance);
+          if (item) patchItem(item);
+          else schedule(true);
+        }
+        if (!buffReady && event.target.closest('[class*="PersonalBuffs_personalBuffs__"]')) schedule(true);
       }, true);
     }
-    document.addEventListener("visibilitychange", schedule);
-    schedule();
-    return { onMessage(data) {
-      if (watched.size && (["personal_buffs_updated", "init_character_data", "items_updated"].includes(data?.type) || data?.endCharacterItems)) schedule();
-    } };
+    const structure = '[class*="GamePage_gamePage__"], [class*="Header_header__"], [class*="PersonalBuffs_personalBuffs__"], [class*="PersonalBuffs_personalBuffsTooltip__"], [class*="Item_actionMenu__"]';
+    const observer = new MutationObserver(records => {
+      if (records.some(record => [...record.addedNodes].some(node => node.nodeType === 1 &&
+        (node.matches(structure) || node.querySelector(structure))))) schedule(true);
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+    document.addEventListener("visibilitychange", () => schedule(false));
+    schedule(true);
+    return {
+      sync(core) {
+        if (source === core && connection === core?.state?.gameConn && character === core?.state?.character?.id) return;
+        source = core;
+        connection = core?.state?.gameConn;
+        character = core?.state?.character?.id;
+        buffReady = false;
+        retries = 0;
+        schedule(true);
+      },
+      onMessage(data) {
+        if (data?.type === "init_character_data") schedule(true);
+        else if (openMenus.size && (data?.type === "personal_buffs_updated" || data?.type === "items_updated" || data?.endCharacterItems)) schedule(false);
+      },
+      status: () => lastError ? `读取失败：${lastError}` : buffReady ? "已接入原生增益" : "等待增益组件",
+    };
   }
+
 
   function installTaskCapacityTime() {
     const PANEL_SELECTOR = '[class*="TasksPanel_tasksPanel__"]';
