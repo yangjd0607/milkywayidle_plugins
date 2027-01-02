@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         市场伴侣
 // @namespace    https://github.com/yangjd0607/milkywayidle_plugins/battle-loot-sale
-// @version      20270102.0.10.37
+// @version      20270102.0.10.38
 // @author       NoTimeee
 // @description  战利品智能出售、批量开箱与仓库出售、市场价格提示、库存房屋标签、任务满额时间及饮品库存预警。
 // @license      MIT
@@ -65,7 +65,7 @@
   "use strict";
 
   if (launcherId) document.getElementById(launcherId)?.setAttribute("data-started", "true");
-  const VERSION = "20270102.0.10.37";
+  const VERSION = "20270102.0.10.38";
   const INSTANCE_ATTRIBUTE = "data-mwi-battle-loot-smart-sale";
   if (document.documentElement.hasAttribute(INSTANCE_ATTRIBUTE)) return;
   document.documentElement.setAttribute(INSTANCE_ATTRIBUTE, VERSION);
@@ -1803,6 +1803,7 @@
   function collectionMessage(event, connection) {
     let data;
     try { data = typeof event.data === "string" ? JSON.parse(event.data) : event.data; } catch (_) { return; }
+    if (connection === collectionConnection) drinkWarning?.onMessage(data, connection);
     if (data?.type !== "loot_log_updated") return;
     const core = findTradeCore();
     // The listener owns its connection. Event.currentTarget may be wrapped by
@@ -2999,7 +3000,7 @@
       if (key === "autoCollect" && value) collection.nextReadAt = 0;
       saveState();
       marketHints?.refresh();
-      drinkWarning?.refresh();
+      if (key === "drinkWarningThreshold") drinkWarning?.refresh();
       if (batch.phase === "preview") closeBatch();
       scheduleQueueRender();
     }));
@@ -3207,7 +3208,7 @@
         render();
       }
       const core = syncCollectionConnection();
-      drinkWarning?.refresh(core);
+      drinkWarning?.sync(core);
       let changed = false;
       if (core && state.settings.autoCollect && !collection.pending
         && Date.now() >= Math.max(collection.nextReadAt, collection.lastRequestAt + 5000)
@@ -3266,54 +3267,147 @@
       return null;
     }
 
-    function refresh(core = findTradeCore()) {
+    const CHECK_INTERVAL = 120000;
+    const actions = [...skills].map(skill => `/action_types/${skill}`).concat("/action_types/combat");
+    let source = null;
+    let connection = null;
+    let characterKey = "";
+    let config = "";
+    let slotCount = 0;
+    let tracked = new Set();
+    let stocks = new Map();
+    let lowActions = new Set();
+    let scheduled = false;
+    let needsCalculation = false;
+
+    function ready(core) {
+      const game = core?.state;
+      return !!game && String(game.character?.id) === state.characterKey && !game.isLoading &&
+        !game.isConnecting && !game.isFullDisconnected && !!game.actionTypeDrinkSlotsDict &&
+        !!game.characterItemMap && Number.isSafeInteger(game.drinkSlotCount) && game.drinkSlotCount >= 0;
+    }
+
+    function configuration(slots, count) {
+      return JSON.stringify([count, actions.map(action => Array.isArray(slots?.[action])
+        ? slots[action].slice(0, Math.min(3, count)).map(slot => slot?.itemHrid || null) : [])]);
+    }
+
+    function paint() {
       const next = new Set();
-      try {
-        const game = core?.state;
-        const threshold = state.settings.drinkWarningThreshold;
-        const slotsByAction = game?.actionTypeDrinkSlotsDict;
-        const inventory = game?.characterItemMap;
-        if (!game || String(game.character?.id) !== state.characterKey || game.isLoading || game.isConnecting ||
-            game.isFullDisconnected || !slotsByAction || !inventory ||
-            !Number.isSafeInteger(game.drinkSlotCount) || game.drinkSlotCount < 0 ||
-            !Number.isSafeInteger(threshold) || threshold <= 0) { apply(next); return; }
-
-        // Read only the complete native inventory, never rounded DOM counts or
-        // a market listing. An absent configured drink is an exact zero here.
-        const stocks = new Map();
-        const items = Array.isArray(inventory) ? inventory : typeof inventory.values === "function" ? inventory.values() : Object.values(inventory);
-        for (const item of items) {
-          if (item?.itemLocationHrid !== "/item_locations/inventory" || Number(item.enhancementLevel || 0) !== 0) continue;
-          const count = Number(item.count);
-          const total = (stocks.has(item.itemHrid) ? stocks.get(item.itemHrid) : 0) + count;
-          stocks.set(item.itemHrid, Number.isSafeInteger(count) && count >= 0 && Number.isSafeInteger(total) ? total : NaN);
-        }
-        const lowActions = new Set();
-        for (const action of [...skills].map(skill => `/action_types/${skill}`).concat("/action_types/combat")) {
-          const slots = slotsByAction[action];
-          if (!Array.isArray(slots)) continue;
-          const drinks = slots.slice(0, Math.min(3, game.drinkSlotCount));
-          if (drinks.some(slot => {
-            if (typeof slot?.itemHrid !== "string" || !slot.itemHrid.startsWith("/items/")) return false;
-            const count = stocks.has(slot.itemHrid) ? stocks.get(slot.itemHrid) : 0;
-            return Number.isSafeInteger(count) && count < threshold;
-          })) lowActions.add(action);
-        }
-
+      if (lowActions.size && source && characterKey === state.characterKey && ready(source)) {
         for (const nav of document.querySelectorAll('[class*="NavigationBar_nav__"]')) {
           if (!lowActions.has(actionForNav(nav))) continue;
           for (const label of nav.querySelectorAll('[class*="NavigationBar_label__"], [class*="NavigationBar_level__"]')) next.add(label);
         }
-        apply(next);
-      } catch (error) {
-        apply(new Set());
-        if (!warned) console.warn("[市场伴侣] 饮品预警暂未读取", error);
-        warned = true;
       }
+      apply(next);
     }
 
-    refresh();
-    return { refresh };
+    function calculate(core) {
+      source = ready(core) ? core : null;
+      connection = source ? collectionSocket(source) : null;
+      characterKey = state.characterKey;
+      tracked = new Set();
+      stocks = new Map();
+      lowActions = new Set();
+      config = "";
+      if (!source) { paint(); return; }
+      const game = source.state;
+      slotCount = game.drinkSlotCount;
+      config = configuration(game.actionTypeDrinkSlotsDict, slotCount);
+      const threshold = state.settings.drinkWarningThreshold;
+      if (!Number.isSafeInteger(threshold) || threshold <= 0) { paint(); return; }
+      const configured = new Map();
+      for (const action of actions) {
+        const slots = game.actionTypeDrinkSlotsDict[action];
+        if (!Array.isArray(slots)) continue;
+        const drinks = slots.slice(0, Math.min(3, slotCount)).map(slot => slot?.itemHrid)
+          .filter(hrid => typeof hrid === "string" && hrid.startsWith("/items/"));
+        configured.set(action, drinks);
+        for (const hrid of drinks) tracked.add(hrid);
+      }
+      // Scan the native inventory only on a relevant data change or the
+      // two-minute fallback. Ordinary DOM updates only repaint cached results.
+      const inventory = game.characterItemMap;
+      const items = Array.isArray(inventory) ? inventory : typeof inventory.values === "function" ? inventory.values() : Object.values(inventory);
+      for (const item of items) {
+        if (!tracked.has(item?.itemHrid) || item.itemLocationHrid !== "/item_locations/inventory" ||
+            Number(item.enhancementLevel || 0) !== 0) continue;
+        const count = Number(item.count);
+        const total = (stocks.has(item.itemHrid) ? stocks.get(item.itemHrid) : 0) + count;
+        stocks.set(item.itemHrid, Number.isSafeInteger(count) && count >= 0 && Number.isSafeInteger(total) ? total : NaN);
+      }
+      for (const hrid of tracked) if (!stocks.has(hrid)) stocks.set(hrid, 0);
+      for (const [action, drinks] of configured) {
+        if (drinks.some(hrid => Number.isSafeInteger(stocks.get(hrid)) && stocks.get(hrid) < threshold)) lowActions.add(action);
+      }
+      paint();
+    }
+
+    function schedule(recalculate) {
+      needsCalculation ||= !!recalculate;
+      if (scheduled) return;
+      scheduled = true;
+      requestAnimationFrame(() => {
+        scheduled = false;
+        const recalculate = needsCalculation;
+        needsCalculation = false;
+        try {
+          if (recalculate) calculate(findTradeCore());
+          else paint();
+        } catch (error) {
+          lowActions.clear();
+          apply(new Set());
+          if (!warned) console.warn("[市场伴侣] 饮品预警暂未读取", error);
+          warned = true;
+        }
+      });
+    }
+
+    function sync(core) {
+      // The existing connection maintenance calls this; it checks identity and
+      // readiness only. It never polls inventory quantities or configurations.
+      if (!ready(core)) {
+        source = null;
+        connection = null;
+        lowActions.clear();
+        apply(new Set());
+      } else if (core !== source || collectionSocket(core) !== connection || characterKey !== state.characterKey) schedule(true);
+    }
+
+    function onMessage(data, sender) {
+      if (!source || sender !== connection || characterKey !== state.characterKey) return;
+      if (data?.type === "init_character_data") { schedule(true); return; }
+      if (data?.actionTypeDrinkSlotsMap && configuration(data.actionTypeDrinkSlotsMap, slotCount) !== config) schedule(true);
+      if (data?.type === "character_stats_updated") {
+        const nextCount = 1 + (data.combatUnit?.combatDetails?.combatStats?.drinkSlots || 0);
+        if (Number.isSafeInteger(nextCount) && nextCount !== slotCount) schedule(true);
+      }
+      if (!tracked.size || !Array.isArray(data?.endCharacterItems)) return;
+      const updates = new Map();
+      for (const item of data.endCharacterItems) {
+        if (!tracked.has(item?.itemHrid) || item.itemLocationHrid !== "/item_locations/inventory" ||
+            Number(item.enhancementLevel || 0) !== 0 ||
+            (item.characterId != null && String(item.characterId) !== characterKey)) continue;
+        updates.set(item.itemHrid, Number(item.count));
+      }
+      // Native endCharacterItems contains absolute post-update quantities.
+      // Repeated snapshots, other items and unchanged amounts do not recalculate.
+      if ([...updates].some(([hrid, count]) => !Object.is(count, stocks.get(hrid)))) schedule(true);
+    }
+
+    const navStructure = '[class*="NavigationBar_navigationBar__"], [class*="NavigationBar_nav__"], [class*="NavigationBar_label__"], [class*="NavigationBar_level__"]';
+    const observer = new MutationObserver(records => {
+      if (records.some(record => {
+        const target = record.target.nodeType === 1 ? record.target : record.target.parentElement;
+        return target?.closest('[class*="NavigationBar_nav__"]') || [...record.addedNodes, ...record.removedNodes]
+          .some(node => node.nodeType === 1 && (node.matches(navStructure) || node.querySelector(navStructure)));
+      })) schedule(false);
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+    setInterval(() => schedule(true), CHECK_INTERVAL);
+    schedule(true);
+    return { refresh: () => schedule(true), sync, onMessage };
   }
 
   function installTaskCapacityTime() {
@@ -4435,7 +4529,6 @@
         refreshInventoryDisplay();
         syncInventoryTools();
       }
-      drinkWarning?.refresh();
     });
   });
   observer.observe(document.body, { childList: true, characterData: true, subtree: true });
